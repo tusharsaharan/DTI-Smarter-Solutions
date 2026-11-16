@@ -329,3 +329,29 @@ mismatched position.
 No Android device was connected during this follow-up. A new physical reading /
 eye-only look-away / rotation trial remains required before claiming improved
 accuracy. No compressor, GPU, remote session or remote model was accessed.
+
+
+### Merged software verification
+
+- Integrated the previously unmerged `Rakesh` attention-accounting commit
+  `f1b09ad` with the latest local gaze/sensor changes. GitHub's pull-request API
+  listed no pull requests at inspection, so this was a branch merge. Conflict
+  resolution retains evidence deadlines, snapshot-generation guards, foreground
+  service restoration and immutable source selection. App/hour attribution is
+  taken from that same selected evidence, without new camera-path usage queries.
+- Pending aggregates coalesce changing confidence by label/source/day/app/hour
+  using the lower signal strength. Retry capacity is bounded to 128 aggregates
+  and five minutes of observed duration; overflow is explicitly lost and
+  disclosed in the existing screen. Successful writes are not retried, deleted
+  history invalidates buffered samples, and Gson's new aggregate fields are
+  preserved in release builds. Legacy records without those fields are tested
+  through read, update and reload.
+- Native JUnit: **489 passed**, 44 suites, zero failures/errors/skips. Includes
+  six buffer tests, camera-position fallback, variable evidence strength,
+  centered-vergence/reading conflict and strong-disagreement regressions.
+- Mobile Vitest: **102 passed**, 15 files. TypeScript, Expo lint and the five
+  authored-emoji checker tests passed. Offline evaluator: **23 tests passed**.
+- Native validation used a checksum-verified portable Temurin 17.0.21+9 and
+  local cached Android dependencies; system Java and other chats were unchanged.
+- No connected phone/emulator was available. Installation, visual interaction,
+  lifecycle behavior and a new physical accuracy benchmark remain unverified.

@@ -14,7 +14,7 @@ class AttentionMeasurementRecorder(private val context: Context) {
   private val usage = usageSource(context)
   private val store = NativeHistoryStore(File(context.filesDir, "attune_history.json"))
   private val tracker = AttentionIntervalTracker()
-  private val pending = mutableListOf<AttentionInterval>()
+  private val pending = AttentionIntervalBuffer()
   private var lastFlushMs = 0L
   private var generation = NativeHistoryStore.attentionGeneration
 
@@ -29,12 +29,11 @@ class AttentionMeasurementRecorder(private val context: Context) {
     val elapsed = SystemClock.elapsedRealtime()
     val selected = selectCurrent(elapsed, now)
     val window = selected.usage?.window
+    val calendar = Calendar.getInstance().apply { timeInMillis = now }
     tracker.advance(AttentionTick(elapsed, now, localDayStart(now), selected.screenUsable &&
-      window?.usageAccessGranted == true && window.status == "active_foreground", selected.evidence.classification))?.let { interval ->
-      val last = pending.lastOrNull()
-      if (last != null && last.dayStartMs == interval.dayStartMs && last.classification == interval.classification) {
-        pending[pending.lastIndex] = last.copy(durationMs = last.durationMs + interval.durationMs)
-      } else pending.add(interval)
+      window?.usageAccessGranted == true && window.status == "active_foreground", selected.evidence.classification,
+      foregroundPackage = window?.topPackage, hourOfDay = calendar.get(Calendar.HOUR_OF_DAY)))?.let { interval ->
+      pending.add(interval)
     }
     // Publish the same bounded selection used for accounting before slow history I/O.
     AttuneEventHub.publish("onAttentionFrame", selected.event())
@@ -54,8 +53,20 @@ class AttentionMeasurementRecorder(private val context: Context) {
   }
 
   private fun flush() {
-    pending.forEach { store.recordAttention(it.dayStartMs, 0L, it.classification, it.durationMs, generation) }
-    pending.clear()
+    val allWritten = pending.flush { interval -> store.recordAttention(
+      interval.dayStartMs, 0L, interval.classification, interval.durationMs,
+      generation, interval.foregroundPackage, interval.hourOfDay
+    ) }
+    val historyError = when {
+      pending.droppedDurationMs > 0L -> "attention_history_buffer_overflow"
+      !allWritten -> "attention_history_write_failed"
+      else -> null
+    }
+    val status = AttentionSensorRuntime.status
+    if (historyError != null) AttentionSensorRuntime.status = status.copy(error = historyError)
+    else if (status.error in setOf("attention_history_write_failed", "attention_history_buffer_overflow")) {
+      AttentionSensorRuntime.status = status.copy(error = null)
+    }
   }
 
   companion object {

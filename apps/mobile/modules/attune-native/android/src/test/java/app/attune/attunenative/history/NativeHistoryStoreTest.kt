@@ -27,6 +27,20 @@ class NativeHistoryStoreTest {
   }
 
   @Test
+  fun deletingAttentionInvalidatesBufferedSamples() {
+    val file = tempFile()
+    try {
+      val store = NativeHistoryStore(file, nowMs = { 100_000L })
+      val generation = NativeHistoryStore.attentionGeneration
+      val gaze = AttentionClassification(AttentionLabel.ATTENDED, .8f, "camera", "on_screen")
+      assertTrue(store.recordAttention(0L, 0L, gaze, 1_000L, generation))
+      assertTrue(store.deleteAttention(store.attentionHistory().single().id))
+      assertFalse(store.recordAttention(0L, 0L, gaze, 1_000L, generation))
+      assertTrue(store.attentionHistory().isEmpty())
+    } finally { deleteTree(file) }
+  }
+
+  @Test
   fun liveAttentionNeverRelabelsTheDailyBaselineOrDuplicatesOnRefresh() {
     val file = tempFile()
     try {
@@ -54,6 +68,46 @@ class NativeHistoryStoreTest {
       store.upsertAttentionSnapshot(0L, 30_000L, AttentionClassification(AttentionLabel.USAGE_ONLY, .3f, "usage_stats", "baseline"))
       assertEquals("mixed", store.attentionHistory().single().source)
       assertEquals(2_000L, store.attentionHistory().single().attendedMs)
+    } finally { deleteTree(file) }
+  }
+
+  @Test
+  fun legacyAttentionWithoutNewAggregateFieldsSurvivesReadUpdateAndReload() {
+    val file = tempFile()
+    try {
+      file.writeText("""{
+        "notifications": [], "ambient": [], "context": [], "dnd": [],
+        "attention": [{ "id": "legacy-attention", "dayStartMs": 0,
+          "foregroundMs": 60000, "attendedMs": 2000, "glanceMs": 0, "passiveMs": 0,
+          "usageOnlyMs": 58000, "notInUseMs": 0, "unknownMs": 0,
+          "source": "camera", "confidence": 0.8 }]
+      }""")
+      val store = NativeHistoryStore(file, nowMs = { 100_000L })
+      val legacy = store.attentionHistory().single()
+      assertEquals(2_000L, legacy.attendedMs)
+      assertEquals(emptyMap<String, Any>(), legacy.toMap()["appBreakdown"])
+      assertEquals(List(24) { 0L }, legacy.toMap()["hourlyMs"])
+      val gaze = AttentionClassification(AttentionLabel.ATTENDED, .7f, "camera", "on_screen")
+      assertTrue(store.recordAttention(0L, 0L, gaze, 1_000L, null, "reader", 9))
+      val reloaded = NativeHistoryStore(file, nowMs = { 100_000L }).attentionHistory().single()
+      assertEquals(60_000L, reloaded.foregroundMs)
+      assertEquals(3_000L, reloaded.attendedMs)
+      assertEquals(1_000L, reloaded.appBreakdown["reader"]?.attendedMs)
+      assertEquals(1_000L, reloaded.hourlyMs[9])
+    } finally { deleteTree(file) }
+  }
+
+  @Test
+  fun attentionPersistsAppAndHourlyAggregates() {
+    val file = tempFile()
+    try {
+      val store = NativeHistoryStore(file, nowMs = { 100_000L })
+      val gaze = AttentionClassification(AttentionLabel.ATTENDED, .8f, "camera", "on_screen")
+      assertTrue(store.recordAttention(0L, 0L, gaze, 2_000L, null, "com.example.reader", 9))
+      val day = store.attentionHistory().single()
+      assertEquals(2_000L, day.appBreakdown["com.example.reader"]?.screenOnMs)
+      assertEquals(2_000L, day.appBreakdown["com.example.reader"]?.attendedMs)
+      assertEquals(2_000L, day.hourlyMs[9])
     } finally { deleteTree(file) }
   }
 

@@ -122,6 +122,15 @@ export interface AttentionDay {
   hourly: number[];
 }
 
+export interface AttentionSummary {
+  screenOnMin: number;
+  attendedMin: number;
+  classifiedMin: number;
+  unknownMin: number;
+  hourly: number[];
+  days: number;
+}
+
 // ── 5 · Ambient Volume ────────────────────────────────────────────────────────
 export type NoiseEnvironment = 'quiet' | 'conversation' | 'street' | 'transit' | 'music' | 'unknown';
 

@@ -3,6 +3,7 @@
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 -keep class app.attune.attunenative.history.*HistoryRecord { <fields>; }
+-keep class app.attune.attunenative.history.AttentionAppAggregate { <fields>; }
 -keep class app.attune.attunenative.history.NativeHistoryStore$HistoryEnvelope { <fields>; }
 -keep class app.attune.attunenative.history.NotificationRecordJsonAdapter { *; }
 # Encrypted Focus state/model/timetable schema is serialized locally with Gson.

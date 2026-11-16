@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { expireAttentionLive, mapAttentionHistory, mapAttentionLive } from './attentionContract';
+import { expireAttentionLive, mapAttentionHistory, mapAttentionLive, summarizeAttention } from './attentionContract';
 
 describe('attention measurement presentation', () => {
+  it('discloses history storage failures without changing fresh attention evidence', () => {
+    for (const [error, warning] of [['attention_history_write_failed', 'Attention history storage unavailable'],
+      ['attention_history_buffer_overflow', 'Some recent attention could not be saved']]) {
+      const live = mapAttentionLive({ source: 'camera', label: 'ATTENDED', confidence: .63, timestampMs: 1000, validUntilMs: 3000,
+        sensorStatus: { accelerometerRegistered: true, error } }, 1500);
+      expect(live.label).toBe('Likely looking at screen');
+      expect(live.sensorSummary).toBe(`Accelerometer · ${warning}`);
+    }
+  });
+
   it('never presents an unknown direction as a fixed confidence percentage', () => {
     for (const label of ['UNKNOWN', 'unsupported']) {
       const live = mapAttentionLive({ source: 'camera', label, confidence: .15, timestampMs: 1000, validUntilMs: 3000 }, 1500);
@@ -24,6 +34,34 @@ describe('attention measurement presentation', () => {
     expect(result.label).toBe('Interaction suggests attention');
     expect(result.source).toBe('sensors');
     expect(mapAttentionLive({ source: 'camera', label: 'ATTENDED', timestampMs: Date.now() }).label).toBe('Likely looking at screen');
+  });
+
+  it('maps native app and hourly aggregates without inventing missing data', () => {
+    const [day] = mapAttentionHistory([{
+      dayStartMs: 0,
+      foregroundMs: 120_000,
+      attendedMs: 60_000,
+      source: 'mixed',
+      appBreakdown: {
+        'com.example.reader': {
+          screenOnMs: 90_000,
+          attendedMs: 45_000,
+          glanceMs: 15_000,
+          passiveMs: 0,
+        },
+      },
+      hourlyMs: [60_000, 30_000],
+    }]);
+
+    expect(day.apps).toEqual([{
+      appPackage: 'com.example.reader',
+      app: 'com.example.reader',
+      screenOnMin: 1.5,
+      attendedMin: 0.75,
+      glanceMin: 0.25,
+      passiveMin: 0,
+    }]);
+    expect(day.hourly.slice(0, 3)).toEqual([1, 0.5, 0]);
   });
   it('preserves mixed measurements and clamps invalid totals', () => {
     const [day] = mapAttentionHistory([{ dayStartMs: 0, foregroundMs: 60_000, attendedMs: 90_000, source: 'mixed' }]);
@@ -110,5 +148,20 @@ describe('attention measurement presentation', () => {
       expect(mapAttentionLive({ source, label: 'ATTENDED', confidence: .7, timestampMs: 1000 }, 1500).label).toBe('Attention uncertain');
     }
     expect(mapAttentionLive({ source: 'usage_stats', label: 'GLANCE', timestampMs: 1000 }, 1500).label).toBe('Brief foreground use');
+  });
+
+  it('sums durations before deriving a weekly view', () => {
+    const days = mapAttentionHistory([
+      { dayStartMs: 0, foregroundMs: 60_000, attendedMs: 30_000, source: 'camera', hourlyMs: [30_000] },
+      { dayStartMs: 86_400_000, foregroundMs: 120_000, attendedMs: 60_000, source: 'sensors', hourlyMs: [60_000] },
+    ]);
+    expect(summarizeAttention(days)).toMatchObject({
+      screenOnMin: 3,
+      attendedMin: 1.5,
+      classifiedMin: 1.5,
+      unknownMin: 1.5,
+      days: 2,
+    });
+    expect(summarizeAttention(days).hourly[0]).toBe(1.5);
   });
 });
