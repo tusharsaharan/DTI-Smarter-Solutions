@@ -355,3 +355,30 @@ accuracy. No compressor, GPU, remote session or remote model was accessed.
   local cached Android dependencies; system Java and other chats were unchanged.
 - No connected phone/emulator was available. Installation, visual interaction,
   lifecycle behavior and a new physical accuracy benchmark remain unverified.
+
+
+### Installable release verification
+
+The minified standalone ARM64 release build succeeded using the checked-in optional
+`scripts/windows-native-paths.init.gradle`. A direct CMake cache edit was reset by
+Gradle; object-path hashing alone also left generated app autolinking targets too
+long for Windows. The final init script applies a 250-character object-path limit
+and gives only the app a short, workspace-isolated native staging directory at the
+checkout drive root. Dependencies and generated Android source were not edited.
+
+Verified the new APK's ZIP CRCs, signing certificate, ARM64 ABI, embedded
+`gaze-heuristic-5`, preserved aggregate schema, current Hermes UI strings (including
+UTF-16 encoded strings) and unchanged pinned Face Landmarker model. Package:
+`app.attune.phone`, version `0.1.0` / code `1`, minimum API 24, target API 36.
+The existing development certificate is used; this is a prototype build.
+
+```text
+Artifact: Attune-gaze-fixed.apk
+Bytes: 165502971
+SHA-256: 14a1aa0006dc3ed3cd555c5cf1f6b98573c6a79bcaca8df0f8e5c9beb8d1e64f
+Certificate SHA-256: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+```
+
+ADB still listed no connected devices after packaging. No installation or new
+physical gaze-accuracy result is claimed. The local frontend export directory and
+ZIP predated this work and are left untracked; they are not app source changes.

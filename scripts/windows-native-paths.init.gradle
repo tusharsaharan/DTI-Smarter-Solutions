@@ -1,0 +1,21 @@
+// Optional Windows build workaround. Invoke with Gradle --init-script.
+// CMake hashes long object paths; keep them below Windows native tool limits.
+// https://cmake.org/cmake/help/latest/variable/CMAKE_OBJECT_PATH_MAX.html
+if (System.getProperty('os.name').startsWith('Windows')) {
+    gradle.beforeProject { project ->
+        ['com.android.library', 'com.android.application'].each { pluginId ->
+            project.plugins.withId(pluginId) {
+                def android = project.extensions.getByName('android')
+                android.defaultConfig.externalNativeBuild.cmake.arguments.add('-DCMAKE_OBJECT_PATH_MAX=250')
+                if (pluginId == 'com.android.application') {
+                    // Generated autolinking target names remain long even after hashing.
+                    // Keep only the app's native staging directory near the drive root.
+                    // A workspace-derived suffix isolates independent checkouts.
+                    def workspaceKey = Integer.toHexString(project.rootProject.projectDir.absolutePath.hashCode())
+                    def driveRoot = project.rootProject.projectDir.toPath().root.toFile()
+                    android.externalNativeBuild.cmake.buildStagingDirectory = new File(driveRoot, '.attune-cxx/' + workspaceKey)
+                }
+            }
+        }
+    }
+}

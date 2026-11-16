@@ -217,3 +217,21 @@ Android SDK are available:
 
 The Android implementation is not exercised by Expo Go; native changes require rebuilding the
 development APK.
+
+
+### Windows native object paths
+
+If Worklets/Ninja fails creating a long object directory, use the optional Gradle
+init script below. It supplies CMake's object-path hashing limit at configuration
+time and stages the app's native build in `.attune-cxx/<workspace-key>` at the
+checkout drive root. The workspace key separates different checkouts. It does not
+edit dependencies or generated Android files. Run with JDK 17
+and a configured Android SDK, from `apps/mobile/android`:
+
+```powershell
+.\gradlew.bat :attune-native:testDebugUnitTest :app:assembleRelease --offline --max-workers=2 -PreactNativeArchitectures=arm64-v8a --init-script ../../../scripts/windows-native-paths.init.gradle
+```
+
+`--offline` requires the Android dependencies to have already been cached. This
+build produces a standalone ARM64 prototype APK with the existing development
+signing configuration. A build passing does not verify gaze accuracy on a phone.
