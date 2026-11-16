@@ -88,20 +88,23 @@ object UsageTimelineReducer {
     )
   }
 
-  /** A recent resume is interaction evidence, never proof of the user's eye direction. */
-  fun hasRecentInteraction(events: Iterable<UsageTimelineEvent>, nowMs: Long, maxAgeMs: Long): Boolean {
-    if (maxAgeMs < 0L || nowMs < 0L) return false
+  /** USER_INTERACTION only: an Activity resume can be automatic, not a touch/typing event. */
+  fun latestInteractionTimestamp(events: Iterable<UsageTimelineEvent>, nowMs: Long, maxAgeMs: Long): Long? {
+    if (maxAgeMs < 0L || nowMs < 0L) return null
     var latestInteraction: Long? = null
     events.asSequence().filter { it.timestampMs in (nowMs - maxAgeMs).coerceAtLeast(0L)..nowMs }
       .sortedBy { it.timestampMs }.forEach { event ->
         when (event.kind) {
-          UsageTimelineKind.RESUMED, UsageTimelineKind.INTERACTION ->
+          UsageTimelineKind.INTERACTION ->
             if (!event.packageName.isNullOrBlank()) latestInteraction = event.timestampMs
           UsageTimelineKind.SCREEN_OFF, UsageTimelineKind.LOCKED,
           UsageTimelineKind.SHUTDOWN, UsageTimelineKind.STARTUP -> latestInteraction = null
           else -> Unit
         }
       }
-    return latestInteraction != null
+    return latestInteraction
   }
+
+  fun hasRecentInteraction(events: Iterable<UsageTimelineEvent>, nowMs: Long, maxAgeMs: Long): Boolean =
+    latestInteractionTimestamp(events, nowMs, maxAgeMs) != null
 }

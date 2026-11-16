@@ -14,7 +14,7 @@ import type { AttentionSource } from '@/state/types';
 const APPROACHES: { source: AttentionSource; name: string; line: string }[] = [
   { source: 'camera', name: 'On-device gaze', line: 'Both irises, eyelids and head direction are checked across consecutive frames. Blinks, poor tracking and boundary cases stay uncertain. Accuracy varies with position and lighting.' },
   { source: 'hybrid', name: 'Hybrid calibration', line: 'Planned next: short opt-in camera calibration followed by an on-device sensor model.' },
-  { source: 'sensors', name: 'Sensors only', line: 'Automatic without camera access: accelerometer, available gyroscope and proximity, plus recent Android interactions. Motion estimates use; it cannot measure where you look.' },
+  { source: 'sensors', name: 'Sensor fallback', line: 'Runs alongside the camera: gravity or accelerometer detects phone position, with available gyroscope, proximity and recent Android interactions. If gaze is unavailable, these signals can estimate use, not where you look.' },
   { source: 'mixed', name: 'Combined observations', line: 'Today includes camera observations and sensor estimates. Unobserved foreground time stays unclassified.' },
   { source: 'usage', name: 'Usage baseline', line: 'Available now. Android foreground time is shown with low confidence and no gaze claim.' },
 ];
@@ -90,9 +90,17 @@ export default function AttentionScreen() {
         <Card style={{ gap: space[3] }}>
           <Text variant="bodyMedium">{live.label}</Text>
           <Text variant="callout" tone="secondary">
-            {live.source === 'camera' ? 'On-device gaze estimate' : live.source === 'sensors' ? 'Sensor estimate · cannot measure gaze' : 'Android usage / screen state'} · signal confidence {Math.round(live.confidence * 100)}%
+            {live.source === 'camera' ? 'On-device gaze estimate' : live.source === 'sensors' ? 'Sensor estimate · cannot measure gaze' : 'Android usage / screen state'}
+            {live.confidence > 0 ? ` · signal strength ${Math.round(live.confidence * 100)}%` : ' · no reliable direction'}
           </Text>
-          <Text variant="caption" tone="tertiary">{live.reason}. Confidence describes signal strength, not measured accuracy.</Text>
+          <Text variant="caption" tone="tertiary">{live.reason}. Signal strength reflects current evidence, not measured accuracy.</Text>
+          <View style={{ gap: space[2], marginTop: space[2] }}>
+            <Text variant="overline" tone="tertiary" uppercase>Phone position</Text>
+            <Text variant="callout">{live.phonePosition ?? 'Position unavailable'} · {live.phoneMovement ?? 'Motion unavailable'}</Text>
+            <Text variant="caption" tone="secondary">{live.sensorSummary ?? 'Waiting for motion sensors'}</Text>
+            <Text variant="caption" tone="tertiary">Position does not prove the phone is held, or that you are looking at it.</Text>
+          </View>
+          {live.cameraHint && <Text variant="callout" tone="secondary">{live.cameraHint}</Text>}
         </Card>
       )}
       {hasAttentionData && (

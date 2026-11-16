@@ -5,12 +5,14 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.PowerManager
+import android.os.SystemClock
 import app.attune.attunenative.context.AndroidContextSnapshotProvider
 
 class AndroidUsageStatsSource(private val context: Context) {
   private val contextProvider = AndroidContextSnapshotProvider(context)
   private val manager get() = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
   private var sessionCachedAtMs = 0L
+  private var sessionCachedAtElapsedMs = -1L
   private var sessionCachedDurationMs = 0L
   private var sessionCache: UsageAttentionWindow? = null
   private var dailyCachedAtMs = 0L
@@ -18,7 +20,29 @@ class AndroidUsageStatsSource(private val context: Context) {
   private var dailyCache: UsageAttentionWindow? = null
   private var timelineStartMs = Long.MAX_VALUE
   private var timelineEndMs = 0L
+  private var timelineObservedElapsedMs = -1L
   private var timelineCache = emptyList<UsageTimelineEvent>()
+  private val attentionCache = AttentionUsageEvidenceCache()
+
+  /** Explicit query path for the accounting worker/native snapshot, never camera callbacks. */
+  @Synchronized fun refreshAttentionEvidence(): AttentionUsageEvidence {
+    val current = window()
+    val screenObserved = SystemClock.elapsedRealtime()
+    val screen = isInteractive()
+    AttentionScreenRuntime.publish(screen, screenObserved)
+    val elapsed = SystemClock.elapsedRealtime()
+    val fromSession = current === sessionCache && timelineObservedElapsedMs >= 0L
+    val observed = if (fromSession) minOf(sessionCachedAtElapsedMs, timelineObservedElapsedMs) else elapsed
+    val interaction = if (screen && current.usageAccessGranted && current.status == "active_foreground") {
+      UsageTimelineReducer.latestInteractionTimestamp(timelineCache, timelineEndMs, AttentionUsageEvidence.INTERACTION_MS)
+    } else null
+    return attentionCache.publish(current, screen, observed,
+      if (fromSession) timelineEndMs else System.currentTimeMillis(),
+      if (fromSession) timelineObservedElapsedMs else elapsed, interaction)
+  }
+
+  /** Lock-free immutable read; constructing a source or querying UsageEvents is intentionally separate. */
+  fun cachedAttentionEvidence(): AttentionUsageEvidence? = attentionCache.latest
 
   /** Current foreground session only. Historical aggregate usage cannot prove current activity. */
   @Synchronized fun window(durationMs: Long = 60 * 60 * 1000L): UsageAttentionWindow {
@@ -29,7 +53,20 @@ class AndroidUsageStatsSource(private val context: Context) {
     }
     val usageManager = manager ?: return unavailable()
     val now = System.currentTimeMillis()
-    sessionCache?.takeIf { sessionCachedDurationMs == durationMs && now - sessionCachedAtMs in 0L..SESSION_CACHE_MS }?.let { return it }
+    val elapsed = SystemClock.elapsedRealtime()
+    // A wall-clock adjustment invalidates wall-time event history, not monotonic evidence lifetimes.
+    if (timelineObservedElapsedMs >= 0L && (elapsed < timelineObservedElapsedMs ||
+      kotlin.math.abs((now - timelineEndMs) - (elapsed - timelineObservedElapsedMs)) > 1_000L)) {
+      sessionCache = null
+      dailyCache = null
+      timelineStartMs = Long.MAX_VALUE
+      timelineEndMs = 0L
+      timelineObservedElapsedMs = -1L
+      timelineCache = emptyList()
+    }
+    sessionCache?.takeIf { sessionCachedDurationMs == durationMs &&
+      elapsed - sessionCachedAtElapsedMs in 0L..SESSION_CACHE_MS && now - sessionCachedAtMs in 0L..SESSION_CACHE_MS
+    }?.let { return it }
     val start = (now - durationMs.coerceIn(1L, LOOKBACK_MS)).coerceAtLeast(0L)
     val events = cachedEvents(usageManager, (start - LOOKBACK_MS).coerceAtLeast(0L), now) ?: return unavailable()
     val current = UsageTimelineReducer.reduce(events, start, now)
@@ -39,6 +76,7 @@ class AndroidUsageStatsSource(private val context: Context) {
       UsageAttentionWindow((now - maxOf(start, since)).coerceAtLeast(0L), true, pkg, "active_foreground")
     } else UsageAttentionWindow(0L, true, null, "no_foreground")
     sessionCachedAtMs = now
+    sessionCachedAtElapsedMs = timelineObservedElapsedMs
     sessionCachedDurationMs = durationMs
     sessionCache = result
     return result
@@ -71,13 +109,16 @@ class AndroidUsageStatsSource(private val context: Context) {
     return UsageAttentionWindow(total, true, stats.maxByOrNull { it.value.totalTimeInForeground }?.key, "aggregate_window")
   }
 
-  @Synchronized fun recentInteraction(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = 5_000L): Boolean {
-    if (!contextProvider.hasUsageStatsAccess() || !isInteractive()) return false
-    val usageManager = manager ?: return false
+  @Synchronized fun recentInteractionTimestamp(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = AttentionUsageEvidence.INTERACTION_MS): Long? {
+    if (!contextProvider.hasUsageStatsAccess() || !isInteractive()) return null
+    val usageManager = manager ?: return null
     val age = maxAgeMs.coerceIn(0L, 60_000L)
-    val events = cachedEvents(usageManager, (nowMs - age).coerceAtLeast(0L), nowMs) ?: return false
-    return UsageTimelineReducer.hasRecentInteraction(events, nowMs, age)
+    val events = cachedEvents(usageManager, (nowMs - age).coerceAtLeast(0L), nowMs) ?: return null
+    return UsageTimelineReducer.latestInteractionTimestamp(events, nowMs, age)
   }
+
+  fun recentInteraction(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = AttentionUsageEvidence.INTERACTION_MS): Boolean =
+    recentInteractionTimestamp(nowMs, maxAgeMs) != null
 
   private fun isInteractive(): Boolean = runCatching {
     val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -92,12 +133,16 @@ class AndroidUsageStatsSource(private val context: Context) {
     // Usage reporting may arrive after its event timestamp; overlap catches delayed
     // screen/lifecycle boundaries without rescanning the whole day.
     val queryStart = if (canAppend) maxOf(timelineStartMs, (timelineEndMs - 10_000L).coerceAtLeast(0L)) else startMs
+    // Anchor to the query's original wall-time endpoint, not completion/publication time.
+    // Daily history reads can start later than their requested endpoint.
+    val queryElapsed = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - endMs)
     val added = readEvents(usageManager, queryStart, endMs) ?: return null
     val retainFromMs = (endMs - 3L * LOOKBACK_MS).coerceAtLeast(0L)
     timelineCache = (if (canAppend) (timelineCache + added).distinct() else added)
       .filter { it.timestampMs >= retainFromMs }
     timelineStartMs = maxOf(if (canAppend) timelineStartMs else startMs, retainFromMs)
     timelineEndMs = endMs
+    timelineObservedElapsedMs = queryElapsed
     return timelineCache
   }
 

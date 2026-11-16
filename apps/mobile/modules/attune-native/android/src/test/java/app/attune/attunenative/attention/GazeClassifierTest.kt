@@ -21,6 +21,68 @@ class GazeClassifierTest {
     return classifier.classify(frame, since + 500)
   }
 
+  @Test fun safelyCenteredNaturalVergenceDoesNotBecomeEyeDisagreement() {
+    val frame = neutral().copy(left = EyeGaze(-.1f, .025f, .25f), right = EyeGaze(.1f, .025f, .25f))
+      .withDirections(EyeDirection(-.1f, .1f), EyeDirection(.1f, .1f))
+    assertEquals(AttentionLabel.ATTENDED, stabilize(GazeClassifier(), frame, 0).label)
+    val displaced = frame.copy(left = frame.left!!.copy(x = -.2f), right = frame.right!!.copy(x = .2f))
+    assertEquals("eyes_disagree", stabilize(GazeClassifier(), displaced, 0).reason)
+    val verticalConflict = frame.copy(left = frame.left.copy(y = -.06f), right = frame.right.copy(y = .06f))
+    assertEquals("eyes_disagree", stabilize(GazeClassifier(), verticalConflict, 0).reason)
+  }
+
+  @Test fun tinyCentralVerticalOffsetDoesNotVetoDownwardScreenReading() {
+    for (y in listOf(-.05f, -.07f)) {
+      val frame = neutral().copy(left = EyeGaze(.03f, y, .25f), right = EyeGaze(.03f, y, .25f))
+        .withDirections(EyeDirection(0f, .7f))
+      val result = stabilize(GazeClassifier(), frame, 0)
+      assertEquals(AttentionLabel.ATTENDED, result.label)
+      assertEquals("iris_geometry_toward_screen", result.reason)
+      val opposed = frame.copy(left = frame.left!!.copy(y = -.16f), right = frame.right!!.copy(y = -.16f))
+      assertEquals("eye_direction_conflict", stabilize(GazeClassifier(), opposed, 0).reason)
+    }
+  }
+
+  @Test fun knownDirectionStrengthVariesWithActualVisibilityBoundaryAndAgreement() {
+    val clear = neutral()
+    val nearerEdge = clear.copy(left = EyeGaze(.29f, .025f, .25f), right = EyeGaze(.29f, .025f, .25f))
+      .withDirections(EyeDirection(.22f, .1f))
+    val partlyBlinking = clear.copy(blinkLeft = .4f)
+    val narrowerEyes = clear.copy(left = clear.left!!.copy(openness = .13f))
+    val normalScore = stabilize(GazeClassifier(), clear, 0).confidence
+    for (weaker in listOf(nearerEdge, partlyBlinking, narrowerEyes)) {
+      val result = stabilize(GazeClassifier(), weaker, 0)
+      assertEquals(AttentionLabel.ATTENDED, result.label)
+      assertTrue(result.confidence in 0f..1f)
+      assertTrue(result.confidence < normalScore)
+    }
+    val vergence = clear.copy(left = clear.left!!.copy(x = -.1f), right = clear.right!!.copy(x = .1f))
+      .withDirections(EyeDirection(-.1f, .1f), EyeDirection(.1f, .1f))
+    assertTrue(stabilize(GazeClassifier(), vergence, 0).confidence < normalScore)
+  }
+
+  @Test fun fartherCorroboratedAwayDirectionHasMoreSupportThanBoundaryAway() {
+    val near = away()
+    val far = near.copy(left = near.left!!.copy(x = .75f), right = near.right!!.copy(x = .75f))
+      .withDirections(EyeDirection(.85f, 0f))
+    val first = stabilize(GazeClassifier(), near, 0)
+    val second = stabilize(GazeClassifier(), far, 0)
+    assertEquals(AttentionLabel.PASSIVE, first.label)
+    assertEquals(AttentionLabel.PASSIVE, second.label)
+    assertTrue(second.confidence > first.confidence)
+  }
+
+  @Test fun unknownDirectionNeverPublishesAChosenDirectionConfidence() {
+    val classifier = GazeClassifier()
+    assertEquals(0f, classifier.classify(neutral(), 0).confidence, 0f)
+    for (frame in listOf(neutral().copy(faceCount = 0), neutral().copy(blinkLeft = .9f),
+      neutral().copy(yaw = .5f), away().withDirections(EyeDirection(-.6f, 0f)))) {
+      val result = stabilize(GazeClassifier(), frame, 0)
+      assertEquals(AttentionLabel.UNKNOWN, result.label)
+      assertEquals(0f, result.confidence, 0f)
+    }
+  }
+
   @Test fun corroboratedEyeOnlyLookAwayWithdrawsOldLookingClaimImmediately() {
     val classifier = GazeClassifier()
     assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, neutral(), 100).label)
@@ -48,13 +110,9 @@ class GazeClassifierTest {
     }
   }
 
-  @Test fun aSingleChannelCannotForceAwayOrRetainLooking() {
+  @Test fun aSingleDisplacedIrisChannelCannotForceAwayOrRetainLooking() {
     val frames = listOf(
-      neutral().withDirections(EyeDirection(0.65f, 0f)),
-      neutral().copy(left = EyeGaze(0.55f, 0f, 0.25f), right = EyeGaze(0.55f, 0f, 0.25f)),
-      // Synthetic reproduction of the observed failure mode: centered irises and strong down blends.
-      neutral().copy(left = EyeGaze(-0.068f, -0.02f, 0.25f), right = EyeGaze(0.074f, -0.01f, 0.25f), pitch = 0.246f)
-        .withDirections(EyeDirection(0f, 0.711f)))
+      neutral().copy(left = EyeGaze(0.55f, 0f, 0.25f), right = EyeGaze(0.55f, 0f, 0.25f)))
     for (frame in frames) {
       val classifier = GazeClassifier()
       assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, neutral(), 0).label)
@@ -63,6 +121,49 @@ class GazeClassifierTest {
       assertEquals(AttentionLabel.UNKNOWN, classifier.classify(neutral(), 2000).label)
       assertEquals(AttentionLabel.ATTENDED, classifier.classify(neutral(), 2500).label)
     }
+  }
+
+  @Test fun expressionMagnitudeAloneDoesNotVetoReliableScreenGeometry() {
+    // Synthetic boundary cases, not accuracy observations or a tuned threshold.
+    for (direction in listOf(EyeDirection(0f, .71f), EyeDirection(0f, 1f))) {
+      val frame = neutral().copy(left = EyeGaze(-.068f, -.02f, .25f), right = EyeGaze(.074f, -.01f, .25f), pitch = .246f)
+        .withDirections(direction)
+      val classifier = GazeClassifier()
+      val result = stabilize(classifier, frame, 0)
+      assertEquals(AttentionLabel.ATTENDED, result.label)
+      assertEquals("iris_geometry_toward_screen", result.reason)
+      assertTrue(result.confidence < .72f)
+      assertEquals(AttentionLabel.UNKNOWN, classifier.classify(frame.copy(blinkLeft = .9f), 1000).label)
+      assertEquals(AttentionLabel.UNKNOWN, classifier.classify(frame, 1500).label)
+      assertEquals(AttentionLabel.ATTENDED, classifier.classify(frame, 2000).label)
+    }
+  }
+
+  @Test fun centeredIrisesDoNotOverridePerpendicularEyeEvidenceOrUnexplainedUpAndSideDirections() {
+    val centered = neutral().copy(left = EyeGaze(.1f, 0f, .25f), right = EyeGaze(.1f, 0f, .25f))
+    val conflicts = listOf(
+      centered.withDirections(EyeDirection(.8f, 0f), EyeDirection(0f, .8f)),
+      centered.copy(left = EyeGaze(.2f, 0f, .25f), right = EyeGaze(.2f, 0f, .25f))
+        .withDirections(EyeDirection(0f, .8f)),
+      neutral().withDirections(EyeDirection(.65f, 0f)),
+      neutral().withDirections(EyeDirection(0f, -.8f))
+    )
+    for (frame in conflicts) {
+      val classifier = GazeClassifier()
+      assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, neutral(), 0).label)
+      assertEquals(AttentionLabel.UNKNOWN, classifier.classify(frame, 1000).label)
+      assertEquals(AttentionLabel.UNKNOWN, classifier.classify(frame, 1500).label)
+      assertEquals(AttentionLabel.PASSIVE, stabilize(classifier, away(), 2000).label)
+    }
+  }
+
+  @Test fun uncalibratedDownwardDirectionCannotMistakeLowerScreenForAway() {
+    val frame = neutral().copy(left = EyeGaze(0f, .35f, .25f), right = EyeGaze(0f, .35f, .25f))
+      .withDirections(EyeDirection(0f, .8f))
+    val result = stabilize(GazeClassifier(), frame, 0)
+    assertEquals(AttentionLabel.UNKNOWN, result.label)
+    assertEquals("downward_gaze_needs_personal_check", result.reason)
+    assertEquals(AttentionLabel.PASSIVE, stabilize(GazeClassifier(), away(), 0).label)
   }
 
   @Test fun oppositeAndPerpendicularChannelsAreUnknownEvenWhenBothHaveAwayMagnitude() {

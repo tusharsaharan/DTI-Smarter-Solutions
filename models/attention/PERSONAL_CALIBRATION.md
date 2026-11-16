@@ -66,9 +66,13 @@ stream or network inference is introduced. At most 24 derived observations per
 target are temporarily retained in memory. Samples are cleared on failure,
 cancellation or completion; ordinary predictions never train the profile.
 
-Only bounded centres/radii, camera geometry binding, classifier version and
-creation time are saved to app-private `noBackupFilesDir` using an atomic write.
-Profiles expire after 30 days and are invalidated by classifier-version changes.
+Only bounded centres/radii, camera geometry binding, profile/classifier versions
+and creation time are saved to app-private `noBackupFilesDir` using an atomic write.
+Profiles expire after 30 days and are invalidated by feature-coordinate or
+profile-format changes.
+Policy-only classifier updates retain compatible checked profiles: the unchanged
+`gaze-heuristic-3` geometry is supported by `gaze-heuristic-4`. No old profile is
+silently widened or trained from live predictions.
 Delete through Personal gaze check or the app's attention/all-data deletion.
 
 Leaving the page, losing window focus (including the notification shade),

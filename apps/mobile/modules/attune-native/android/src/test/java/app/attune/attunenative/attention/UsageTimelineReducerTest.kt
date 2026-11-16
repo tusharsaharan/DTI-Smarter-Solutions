@@ -107,4 +107,30 @@ class UsageTimelineReducerTest {
       event(900, UsageTimelineKind.INTERACTION, "app"), event(950, UsageTimelineKind.SCREEN_OFF)
     ), 1000, 200))
   }
+
+  @Test fun resumedActivityAloneIsNotAnActualUserInteraction() {
+    assertFalse(UsageTimelineReducer.hasRecentInteraction(listOf(event(900, UsageTimelineKind.RESUMED, "app")), 1000, 200))
+    assertFalse(UsageTimelineReducer.hasRecentInteraction(listOf(
+      event(800, UsageTimelineKind.INTERACTION, "app"), event(950, UsageTimelineKind.LOCKED),
+      event(960, UsageTimelineKind.UNLOCKED), event(970, UsageTimelineKind.RESUMED, "app")
+    ), 1000, 300))
+  }
+
+  @Test fun latestInteractionReturnsOriginalTimestampWithoutResumeRenewal() {
+    val events = listOf(event(900, UsageTimelineKind.INTERACTION, "app"), event(990, UsageTimelineKind.RESUMED, "app"))
+    assertEquals(900L, UsageTimelineReducer.latestInteractionTimestamp(events, 1000, 200))
+    assertEquals(900L, UsageTimelineReducer.latestInteractionTimestamp(events, 1100, 200))
+    assertEquals(null, UsageTimelineReducer.latestInteractionTimestamp(events, 1101, 200))
+  }
+
+  @Test fun invalidInteractionAndRestartCannotSupplyRecentInput() {
+    assertFalse(UsageTimelineReducer.hasRecentInteraction(listOf(event(900, UsageTimelineKind.INTERACTION)), 1000, 200))
+    assertFalse(UsageTimelineReducer.hasRecentInteraction(listOf(event(900, UsageTimelineKind.INTERACTION, " ")), 1000, 200))
+    assertFalse(UsageTimelineReducer.hasRecentInteraction(listOf(
+      event(900, UsageTimelineKind.INTERACTION, "app"), event(950, UsageTimelineKind.STARTUP),
+      event(960, UsageTimelineKind.RESUMED, "app")
+    ), 1000, 200))
+    assertEquals(null, UsageTimelineReducer.latestInteractionTimestamp(emptyList(), -1, 200))
+    assertEquals(null, UsageTimelineReducer.latestInteractionTimestamp(emptyList(), 1000, -1))
+  }
 }

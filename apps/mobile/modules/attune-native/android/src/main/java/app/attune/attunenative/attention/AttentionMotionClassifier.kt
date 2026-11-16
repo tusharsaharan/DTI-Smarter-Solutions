@@ -1,5 +1,6 @@
 package app.attune.attunenative.attention
 
+import kotlin.math.exp
 import kotlin.math.sqrt
 
 /** Reduced device motion only. These signals cannot determine where somebody is looking. */
@@ -12,8 +13,44 @@ data class AttentionMotionSnapshot(
   val proximityNear: Boolean = false,
   val still: Boolean = false,
   val moving: Boolean = false,
-  val heldOrientation: Boolean = false
+  // Legacy API: upright/tilted orientation, NOT proof of being held.
+  val heldOrientation: Boolean = false,
+  val faceUp: Boolean = false,
+  val posture: AttentionDevicePosture = AttentionDevicePosture.UNKNOWN,
+  val postureReliable: Boolean = false,
+  val postureSampledAtElapsedMs: Long = 0L,
+  val tiltDegrees: Float? = null,
+  val gravitySource: String = "unavailable",
+  val gyroscopeFresh: Boolean = false,
+  val proximityKnown: Boolean = false,
+  val gyroscopeSampledAtElapsedMs: Long = -1L,
+  internal val accelerometerMoving: Boolean = moving && !gyroscopeFresh,
+  internal val gyroscopeMoving: Boolean = moving && gyroscopeFresh
 ) {
+  /** Expire derived labels together with their evidence, including camera-side consumers. */
+  fun atTime(nowElapsedMs: Long): AttentionMotionSnapshot {
+    val current = screenOn && fresh && nowElapsedMs >= sampledAtElapsedMs &&
+      nowElapsedMs - sampledAtElapsedMs <= AttentionMotionReducer.FRESHNESS_MS
+    if (!current) return AttentionMotionSnapshot(screenOn = screenOn, sampledAtElapsedMs = sampledAtElapsedMs)
+    val postureCurrent = postureReliable && nowElapsedMs >= postureSampledAtElapsedMs &&
+      nowElapsedMs - postureSampledAtElapsedMs <= AttentionMotionReducer.FRESHNESS_MS
+    val gyroCurrent = gyroscopeFresh && gyroscopeSampledAtElapsedMs >= 0L &&
+      nowElapsedMs >= gyroscopeSampledAtElapsedMs &&
+      nowElapsedMs - gyroscopeSampledAtElapsedMs <= AttentionMotionReducer.FRESHNESS_MS
+    // Expiry alone cannot establish stillness or a new face-down claim; wait for a new reduction.
+    val stillCurrent = still && (!gyroscopeFresh || gyroCurrent)
+    val result = copy(
+      gyroscopeFresh = gyroCurrent,
+      moving = accelerometerMoving || (gyroCurrent && gyroscopeMoving),
+      still = stillCurrent,
+      faceDown = faceDown && stillCurrent && postureCurrent
+    )
+    return if (postureCurrent) result else result.copy(
+      faceUp = false, heldOrientation = false, posture = AttentionDevicePosture.UNKNOWN,
+      postureReliable = false, tiltDegrees = null, gravitySource = "unavailable"
+    )
+  }
+
   fun toMap(): Map<String, Any?> = mapOf(
     "screenOn" to screenOn,
     "sampledAtElapsedMs" to sampledAtElapsedMs,
@@ -24,42 +61,131 @@ data class AttentionMotionSnapshot(
     "still" to still,
     "moving" to moving,
     "heldOrientation" to heldOrientation,
+    "faceUp" to faceUp,
+    "posture" to posture.key,
+    "postureReliable" to postureReliable,
+    "postureSampledAtElapsedMs" to postureSampledAtElapsedMs,
+    "tiltDegrees" to tiltDegrees,
+    "gravitySource" to gravitySource,
+    "gyroscopeFresh" to gyroscopeFresh,
+    "gyroscopeSampledAtElapsedMs" to gyroscopeSampledAtElapsedMs.takeIf { it >= 0L },
+    "proximityKnown" to proximityKnown,
     "limitation" to "motion_estimate_not_gaze"
   )
 }
 
-/** Bounded 3-second sensor reducer; timestamps are monotonic, independent of wall clock changes. */
+/** Bounded time buckets, not a sample-count window: Android's requested rate is only a hint.
+ * Raw vectors exist only in this in-memory reducer. Timestamps use elapsedRealtime, never wall time.
+ */
 class AttentionMotionReducer {
-  private data class Acceleration(val at: Long, val x: Float, val y: Float, val z: Float)
+  private data class Acceleration(
+    val bucket: Long, val firstAt: Long, var at: Long,
+    var x: Double = 0.0, var y: Double = 0.0, var z: Double = 0.0,
+    var squared: Double = 0.0, var count: Int = 0
+  ) {
+    fun add(time: Long, vx: Float, vy: Float, vz: Float) {
+      at = time
+      x += vx; y += vy; z += vz
+      squared += vx.toDouble() * vx + vy.toDouble() * vy + vz.toDouble() * vz
+      count++
+    }
+  }
+  private data class Gravity(val at: Long, val x: Float, val y: Float, val z: Float)
   private val acceleration = ArrayDeque<Acceleration>()
-  private var gyroAt = Long.MIN_VALUE
+  private val posture = AttentionDevicePostureEstimator()
+  private var filteredGravity: Gravity? = null
+  private var latestAcceleration: Gravity? = null
+  private var nativeGravity: Gravity? = null
+  private var gyroAt = -1L
   private var rotationRate = 0f
   private var nearSince: Long? = null
-  private var proximityAt = Long.MIN_VALUE
-  private var faceDownSince: Long? = null
+  private var proximityAt = -1L
 
   fun reset() {
+    resetMotion()
+    invalidateProximity()
+  }
+
+  /** A primary sensor gap/failure is not a new proximity registration session. */
+  fun resetMotion() {
     acceleration.clear()
-    gyroAt = Long.MIN_VALUE
+    filteredGravity = null
+    latestAcceleration = null
+    nativeGravity = null
+    posture.reset()
+    gyroAt = -1L
     rotationRate = 0f
-    nearSince = null
-    proximityAt = Long.MIN_VALUE
-    faceDownSince = null
   }
 
   fun accelerometer(atElapsedMs: Long, x: Float, y: Float, z: Float) {
     if (atElapsedMs < 0L || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
     val last = acceleration.lastOrNull()
     if (last != null && atElapsedMs <= last.at) return
-    if (last != null && atElapsedMs - last.at > FRESHNESS_MS) reset()
-    acceleration.addLast(Acceleration(atElapsedMs, x, y, z))
-    while (acceleration.size > 24 || (acceleration.firstOrNull()?.at ?: atElapsedMs) < atElapsedMs - WINDOW_MS) {
+    if (last != null && atElapsedMs - last.at > FRESHNESS_MS) resetMotion()
+    val bucket = atElapsedMs / BUCKET_MS
+    val summary = acceleration.lastOrNull()?.takeIf { it.bucket == bucket }
+      ?: Acceleration(bucket, atElapsedMs, atElapsedMs).also { acceleration.addLast(it) }
+    summary.add(atElapsedMs, x, y, z)
+    while ((acceleration.firstOrNull()?.at ?: atElapsedMs) < atElapsedMs - WINDOW_MS) {
       acceleration.removeFirst()
     }
-    // Screen normal points out of +Z. Persist the condition before calling it face-down.
-    if (z < -7.5f && kotlin.math.abs(x) < 5f && kotlin.math.abs(y) < 5f) {
-      if (faceDownSince == null) faceDownSince = atElapsedMs
-    } else faceDownSince = null
+    val prior = filteredGravity
+    // Rate-independent low-pass filter, initialized from the first sample rather than zero.
+    val alpha = prior?.let { exp(-(atElapsedMs - it.at).toDouble() / GRAVITY_TIME_CONSTANT_MS).toFloat() } ?: 0f
+    val filtered = Gravity(atElapsedMs,
+      alpha * (prior?.x ?: x) + (1f - alpha) * x,
+      alpha * (prior?.y ?: y) + (1f - alpha) * y,
+      alpha * (prior?.z ?: z) + (1f - alpha) * z)
+    filteredGravity = filtered
+    latestAcceleration = Gravity(atElapsedMs, x, y, z)
+    updatePosture(atElapsedMs)
+  }
+
+  fun gravity(atElapsedMs: Long, x: Float, y: Float, z: Float) {
+    if (atElapsedMs < 0L || atElapsedMs <= (nativeGravity?.at ?: -1L) || !x.isFinite() || !y.isFinite() || !z.isFinite()) return
+    nativeGravity = Gravity(atElapsedMs, x, y, z)
+    updatePosture(atElapsedMs)
+  }
+
+  private fun updatePosture(atElapsedMs: Long) {
+    val raw = latestAcceleration ?: return
+    val filtered = filteredGravity ?: return
+    val evidenceAt = maxOf(atElapsedMs, raw.at)
+    val native = nativeGravity?.takeIf { evidenceAt >= it.at && evidenceAt - it.at <= FRESHNESS_MS }
+    val selected = native ?: filtered
+    // A fresh native gravity vector agreeing with raw acceleration need not wait for our LP filter.
+    if (!vectorsAgree(selected, raw)) {
+      // Do this for every real observation, not only published snapshots, so brief flips count.
+      posture.invalidate(evidenceAt)
+      return
+    }
+    posture.observe(selected.at, selected.x, selected.y, selected.z,
+      if (native != null) "android_gravity" else "accelerometer_low_pass")
+  }
+
+  private fun vectorsAgree(first: Gravity, second: Gravity): Boolean {
+    val firstLength = sqrt(first.x.toDouble() * first.x + first.y.toDouble() * first.y + first.z.toDouble() * first.z)
+    val secondLength = sqrt(second.x.toDouble() * second.x + second.y.toDouble() * second.y + second.z.toDouble() * second.z)
+    return firstLength in 8.0..12.0 && secondLength in 8.0..12.0 &&
+      (first.x.toDouble() * second.x + first.y.toDouble() * second.y + first.z.toDouble() * second.z) /
+      (firstLength * secondLength) >= 0.8191520
+  }
+
+  fun invalidateGravity() {
+    if (nativeGravity != null) {
+      nativeGravity = null
+      posture.reset()
+    }
+  }
+
+  fun invalidateGyroscope() {
+    gyroAt = -1L
+    rotationRate = 0f
+  }
+
+  fun invalidateProximity() {
+    proximityAt = -1L
+    nearSince = null
   }
 
   fun gyroscope(atElapsedMs: Long, x: Float, y: Float, z: Float) {
@@ -69,7 +195,18 @@ class AttentionMotionReducer {
   }
 
   fun proximity(atElapsedMs: Long, near: Boolean) {
+    if (atElapsedMs < 0L || atElapsedMs <= proximityAt) return
+    updateProximity(atElapsedMs, near)
+  }
+
+  /** Source gate already validates raw ordering; two distinct changes may share a receipt ms. */
+  internal fun proximityReceipt(atElapsedMs: Long, near: Boolean) {
     if (atElapsedMs < 0L || atElapsedMs < proximityAt) return
+    updateProximity(atElapsedMs, near)
+  }
+
+  private fun updateProximity(atElapsedMs: Long, near: Boolean) {
+    // This is an on-change sensor. Retain its value only within this active registration session.
     proximityAt = atElapsedMs
     if (near) {
       if (nearSince == null) nearSince = atElapsedMs
@@ -79,38 +216,77 @@ class AttentionMotionReducer {
   fun snapshot(nowElapsedMs: Long, screenOn: Boolean): AttentionMotionSnapshot {
     val last = acceleration.lastOrNull()
     val fresh = last != null && nowElapsedMs >= last.at && nowElapsedMs - last.at <= FRESHNESS_MS
-    val reliable = fresh && acceleration.size >= 8 && last!!.at - acceleration.first().at >= 1_200L
+    val reliable = fresh && acceleration.size >= 3 && last!!.at - acceleration.first().firstAt >= STARTUP_MS
     if (!screenOn || !reliable) return AttentionMotionSnapshot(
       screenOn = screenOn, sampledAtElapsedMs = last?.at ?: 0L, reliable = false, fresh = fresh
     )
-    val meanX = acceleration.map { it.x }.average()
-    val meanY = acceleration.map { it.y }.average()
-    val meanZ = acceleration.map { it.z }.average()
-    val variance = acceleration.sumOf {
-      val dx = it.x - meanX
-      val dy = it.y - meanY
-      val dz = it.z - meanZ
-      dx * dx + dy * dy + dz * dz
-    } / acceleration.size
+    // Recent movement must not poison stillness for the whole posture/startup window.
+    val recent = acceleration.filter { it.at >= last!!.at - MOTION_WINDOW_MS }
+    val meanX = recent.map { it.x / it.count }.average()
+    val meanY = recent.map { it.y / it.count }.average()
+    val meanZ = recent.map { it.z / it.count }.average()
+    val variance = (recent.map { it.squared / it.count }.average() -
+      meanX * meanX - meanY * meanY - meanZ * meanZ).coerceAtLeast(0.0)
     val gyroFresh = nowElapsedMs >= gyroAt && gyroAt >= 0L && nowElapsedMs - gyroAt <= FRESHNESS_MS
-    val still = variance < 0.16 && (!gyroFresh || rotationRate < 0.12f)
+    val still = recent.size >= 2 && variance < 0.16 && (!gyroFresh || rotationRate < 0.12f)
+    val orientation = posture.snapshot(nowElapsedMs)
+    // A delayed gravity stream must not keep calling a lifted/flipped phone face-down.
+    val gravityAgrees = if (orientation.source == "android_gravity") {
+      val native = nativeGravity
+      val filtered = filteredGravity
+      if (native == null || filtered == null) false else {
+        val dot = native.x.toDouble() * filtered.x + native.y.toDouble() * filtered.y + native.z.toDouble() * filtered.z
+        val lengths = sqrt((native.x.toDouble() * native.x + native.y.toDouble() * native.y + native.z.toDouble() * native.z) *
+          (filtered.x.toDouble() * filtered.x + filtered.y.toDouble() * filtered.y + filtered.z.toDouble() * filtered.z))
+        lengths > 0.0 && dot / lengths >= 0.8191520 // At most 35 degrees of disagreement.
+      }
+    } else true
+    val selectedGravity = if (orientation.source == "android_gravity") nativeGravity else filteredGravity
+    val accelerationAgrees = selectedGravity?.let { gravity ->
+      val x = last!!.x / last.count
+      val y = last.y / last.count
+      val z = last.z / last.count
+      val magnitude = sqrt(x * x + y * y + z * z)
+      val gravityLength = sqrt(gravity.x.toDouble() * gravity.x + gravity.y.toDouble() * gravity.y + gravity.z.toDouble() * gravity.z)
+      magnitude in 8.0..12.0 && gravityLength > 0.0 &&
+        (x * gravity.x + y * gravity.y + z * gravity.z) / (magnitude * gravityLength) >= 0.8191520
+    } == true
+    // Physical posture can be known while translating or rotating about gravity. It is not attention.
+    val postureReliable = orientation.reliable && gravityAgrees && accelerationAgrees
     return AttentionMotionSnapshot(
       screenOn = true,
       sampledAtElapsedMs = last!!.at,
       reliable = true,
       fresh = true,
-      faceDown = still && (faceDownSince?.let { nowElapsedMs - it >= 1_200L } == true),
+      faceDown = still && postureReliable && orientation.posture == AttentionDevicePosture.FACE_DOWN,
       // Proximity is an on-change sensor; no events while unchanged is normal. Reset on suspend.
-      proximityNear = nearSince?.let { nowElapsedMs >= it && nowElapsedMs - it >= 1_000L } == true,
+      proximityNear = proximityAt >= 0L && nowElapsedMs >= proximityAt &&
+        nearSince?.let { nowElapsedMs >= it && nowElapsedMs - it >= 1_000L } == true,
       still = still,
       moving = variance > 0.64 || (gyroFresh && rotationRate > 0.3f),
-      heldOrientation = kotlin.math.abs(meanZ) < 7.5
+      heldOrientation = postureReliable && (orientation.posture == AttentionDevicePosture.UPRIGHT ||
+        orientation.posture == AttentionDevicePosture.TILTED),
+      faceUp = postureReliable && orientation.posture == AttentionDevicePosture.FACE_UP,
+      posture = if (postureReliable) orientation.posture else AttentionDevicePosture.UNKNOWN,
+      postureReliable = postureReliable,
+      postureSampledAtElapsedMs = orientation.sampledAtElapsedMs,
+      tiltDegrees = orientation.tiltDegrees,
+      gravitySource = orientation.source,
+      gyroscopeFresh = gyroFresh,
+      gyroscopeSampledAtElapsedMs = gyroAt,
+      accelerometerMoving = variance > 0.64,
+      gyroscopeMoving = rotationRate > 0.3f,
+      proximityKnown = proximityAt >= 0L && nowElapsedMs >= proximityAt
     )
   }
 
   companion object {
     const val FRESHNESS_MS = 2_000L
+    private const val STARTUP_MS = 1_200L
+    private const val BUCKET_MS = 50L // At most 61 buckets, even with a 200 Hz event stream.
     private const val WINDOW_MS = 3_000L
+    private const val MOTION_WINDOW_MS = 800L
+    private const val GRAVITY_TIME_CONSTANT_MS = 350.0
   }
 }
 

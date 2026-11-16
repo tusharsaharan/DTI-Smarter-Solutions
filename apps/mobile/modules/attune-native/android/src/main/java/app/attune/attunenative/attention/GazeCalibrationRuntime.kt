@@ -12,7 +12,8 @@ data class PersonalGazeDecision(val classification: AttentionClassification, val
 /** One synchronized owner for explicit collection, profile changes and temporal decisions.
  * Storage is app-private and excluded from Android backup; no individual observations are saved. */
 object GazeCalibrationRuntime {
-  @Volatile var revision = 0L; private set
+  @Volatile private var published = GazeCalibrationPublication()
+  val revision: Long get() = published.revision
   private var loaded = false
   private var saved: PersonalGazeProfile? = null
   private var session: GazeCalibrationSession? = null
@@ -27,7 +28,7 @@ object GazeCalibrationRuntime {
       val file = profileFile(context)
       require(file.baseFile.length() <= 8_192)
       val json = JSONObject(file.openRead().bufferedReader().use { it.readText() })
-      require(json.getString("version") == GazeClassifier.VERSION)
+      require(PersonalGazeProfile.supportsStorageVersion(json.optString("profileVersion"), json.optString("version")))
       fun values(name: String): List<Float> {
         val a = json.getJSONArray(name)
         require(a.length() == PersonalGazeProfile.DIMENSIONS)
@@ -75,14 +76,18 @@ object GazeCalibrationRuntime {
       "status" -> Unit
       else -> throw IllegalArgumentException("Unknown gaze calibration action")
     }
+    publishActive()
     return status(now, ready)
   }
 
   @Synchronized fun interrupt() {
     if (session?.active == true) { session!!.fail("interrupted"); changed() }
+    publishActive()
   }
 
-  @Synchronized fun active(): Boolean = session?.active == true
+  // Camera publication must not wait behind profile reads/writes to check this flag.
+  fun active(): Boolean = published.active
+  internal fun publication(): GazeCalibrationPublication = published
   @Synchronized fun resetTemporal() { classifier.reset() }
   @Synchronized fun captureStarted(): Long {
     // Timestamp and registration share the command lock: confirmation cannot overtake
@@ -90,12 +95,14 @@ object GazeCalibrationRuntime {
     val now = SystemClock.elapsedRealtime()
     pendingCapture = now
     session?.captureStarted(now)
+    publishActive()
     return now
   }
 
   @Synchronized fun rejected() {
     classifier.reset()
     session?.rejected()
+    publishActive()
     pendingCapture = null
   }
 
@@ -107,16 +114,16 @@ object GazeCalibrationRuntime {
     if (pendingCapture == requested) pendingCapture = null
     session?.captureFinished(requested, delivered)
     val progress = session?.active == true
-    val profile = saved?.takeIf { it.valid(System.currentTimeMillis()) && it.cameraKey == key }
-    val policyKey = "$revision:$progress:${profile != null}:$key"
+    publishActive()
+    val policy = GazeProfilePolicy.select(saved, key, System.currentTimeMillis())
+    val policyKey = "$revision:$progress:${policy.status}:$key"
     if (classifierKey != policyKey) {
-      classifier = if (profile != null) GazeClassifier(profile::classify) else GazeClassifier()
+      classifier = policy.classifier()
       classifierKey = policyKey
     }
     val result = if (progress) AttentionClassification(AttentionLabel.UNKNOWN, 0f, "camera", "gaze_calibration_in_progress")
-      else if (saved != null && profile == null) AttentionClassification(AttentionLabel.UNKNOWN, 0f, "camera", "gaze_calibration_position_or_age_changed")
       else classifier.classify(frame, observed)
-    return PersonalGazeDecision(result, revision, if (progress) "checking" else if (profile != null) "personal_checked" else "uncalibrated")
+    return PersonalGazeDecision(result, revision, if (progress) "checking" else policy.status)
   }
 
   @Synchronized fun diagnostics(): Map<String, Any?> = mapOf(
@@ -125,7 +132,15 @@ object GazeCalibrationRuntime {
     "profileSaved" to (saved != null), "revision" to revision
   )
 
-  private fun changed() { revision++; classifier.reset(); classifierKey = null }
+  private fun publishActive() {
+    val active = session?.active == true
+    if (published.active != active) published = published.changed(active)
+  }
+  private fun changed() {
+    published = published.changed(session?.active == true)
+    classifier.reset()
+    classifierKey = null
+  }
 
   private fun expire(context: Context) {
     if (saved?.valid(System.currentTimeMillis()) == false) {
@@ -146,7 +161,8 @@ object GazeCalibrationRuntime {
   private fun profileFile(context: Context) = AtomicFile(File(context.noBackupFilesDir, "attune_gaze_profile.json"))
 
   private fun save(context: Context, profile: PersonalGazeProfile): Boolean {
-    val json = JSONObject().put("version", GazeClassifier.VERSION).put("cameraKey", profile.cameraKey)
+    val json = JSONObject().put("version", GazeClassifier.VERSION).put("profileVersion", PersonalGazeProfile.STORAGE_VERSION)
+      .put("cameraKey", profile.cameraKey)
       .put("createdAtMs", profile.createdAtMs).put("centers", JSONArray(profile.centers)).put("radii", JSONArray(profile.radii))
     val file = profileFile(context)
     val stream = runCatching { file.startWrite() }.getOrNull() ?: return false

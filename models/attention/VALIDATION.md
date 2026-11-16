@@ -1,7 +1,7 @@
 # Camera attention engineering validation
 
 Date: 2026-11-04. Owner: Tushar Saharan. Baseline: `gaze-heuristic-2`.
-Current source: `gaze-heuristic-3` with optional personal calibration.
+Current source: `gaze-heuristic-4` with optional personal calibration.
 
 ## Implemented boundaries
 
@@ -190,3 +190,142 @@ enable it and camera access, then choose **Personal gaze check → Calibrate my 
 Follow all nine prompts and confirm only steps actually completed. Keep the
 resulting profile frozen for fresh reading and off-screen trials; record failures
 and unknown duration as well as correct predictions.
+
+## 2026-11-06: gaze uncertainty and phone-position corrections
+
+These are engineering corrections, not new physical-device accuracy results.
+The failing positive/negative baseline above remains the reference.
+
+- Large downward facial-expression scores no longer veto consistent, open,
+  bilateral iris geometry. That reading route uses lower evidence strength.
+  Opposing or perpendicular eye directions, unexplained horizontal/upward scores,
+  occlusion, uncertain pose and stale samples still withdraw the gaze label.
+  Uncalibrated downward direction cannot be called away solely because the screen
+  lies below the camera; it requires a personal screen check.
+- Profile storage is versioned by its feature geometry, separately from classifier
+  policy. Compatible checked profiles are retained without widening or self-training.
+- A fresh camera `UNKNOWN` no longer suppresses available sensor estimates.
+  Real camera attention decisions take precedence over posture, including reading
+  while holding the phone overhead. Calibration remains unknown attention.
+- Sensor windows use bounded time buckets, not a 24-sample cap that prevented
+  startup at faster Android delivery rates. Normalized Android gravity, with a
+  rate-independent accelerometer fallback, detects face-up/down, upright and
+  tilted orientation using angular and dwell hysteresis. Lift/flip contradictions
+  withdraw posture rather than retaining face-down. Optional gyro/proximity
+  failure cannot keep restarting the accelerometer's observation window.
+- The existing one-second service tick recovers missed unlock broadcasts,
+  rejected registrations and stalled delivery with bounded retries. Hardware
+  availability is separate from successful registration in diagnostics and UI.
+- Unchanged proximity readings survive primary motion failures only within their
+  current registration session. An initial cached on-change reading starts its
+  dwell at receipt, not its old capture timestamp. Gyroscope-dependent motion and
+  face-down estimates expire at the gyroscope's original evidence deadline.
+  A stopped service's delayed worker failure cannot overwrite replacement status.
+- Camera callbacks, the usage recorder and UI snapshots publish the same selected
+  source. Incremental UsageEvents caches are shared instead of rescanning history
+  for every camera frame. Selection uses immutable, monotonically expiring cached
+  evidence without querying usage or waiting for calibration profile I/O inside
+  camera publication locks. Calibration activity and revision publish atomically;
+  a concurrent begin/cancel invalidates the selected decision. Current timestamped
+  OS screen/lock evidence is independent of sensor registration: stale stopped or
+  locked state cannot override a fresh unlocked snapshot, and missing screen
+  evidence stays unknown. Activity resume is not treated as user interaction.
+  Sensor estimates are never reported as measured gaze.
+- The existing screen shows phone posture and motion separately from attention.
+  Reading deadlines expire in the app as well as native code. Reopening the app
+  can restore an enabled sensing preference from the foreground, not secretly
+  enable a disabled feature or repeatedly retry on every status update.
+- New live events invalidate older in-flight snapshots. Fresh uncertainty cannot
+  be replaced by a delayed "looking" snapshot. Legacy attention payloads without
+  deadlines are bounded by their original observation time or rejected; receipt
+  time never renews a claim.
+
+### Software checks
+
+- Final native unit suite: **469 passed** across 42 suites, no failures, errors or
+  skips. Includes high-rate sensor startup, posture transitions, registration and
+  on-change recovery, independent gyro expiry, gaze conflicts, and cached evidence
+  priority/timing regressions, atomic calibration publication and stopped-sensor
+  lock/unlock recovery. Independent recheck confirmed the two final review findings
+  resolved; the transient nullable-signature compile error was corrected before
+  this passing run.
+- Mobile unit tests: **97 passed** across 15 files after the final presentation
+  changes. TypeScript, lint and authored-emoji checks passed.
+- Minified standalone ARM64 release build succeeded in **1m56s**, using JDK 17,
+  offline Gradle and two workers. APK inspection verified zip CRC, native
+  `gaze-heuristic-4`/posture markers, phone-position UI strings and the unchanged
+  pinned model hash. APK Signature Scheme v2 verifies with the existing development
+  certificate; this is a prototype build, not a production signing credential.
+- Package: `app.attune.phone`, version `0.1.0` / code `1`, minimum API 24,
+  target API 36, ARM64 only. The data-preserving replacement APK is
+  `Attune-gaze-posture.apk` (165,500,515 bytes); the older calibration APK remains
+  untouched.
+- Offline evaluator: **23 tests passed**; its source and the pinned model are
+  unchanged. No training or workstation/GPU inference was performed.
+- Source-level review of the existing screen confirms shared spacing, type and
+  theme tokens, separate attention/posture labels, and explicit uncertainty and
+  estimate copy. No connected-device screenshot or visual interaction check was
+  possible; this is not a visual/device sign-off.
+
+```text
+APK SHA-256: 2ba546e9aec209edd436d7f8a0d8681fe1fb02951833133d4d1b759ea4b62135
+Certificate: fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c
+Model: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+```
+
+### Required physical verification
+
+No phone was connected during the initial investigation. Build and unit-test
+results cannot establish correctness on this participant's phone. With an
+authorized phone connected, run independently labelled trials for:
+
+1. Natural screen reading, including top/bottom edges, normal blinks and glasses.
+2. Eye-only looks left/right/down away from the phone, without changing posture.
+3. Flat face-up on a desk, both with reading above it and with nobody reading.
+4. Flat face-down, then lift to upright and put down again. Check settling and
+   stale-posture withdrawal, not just the final label.
+5. Still upright in a stand versus handheld reading. Neither stillness nor
+   upright posture alone is ground truth for attention.
+6. Overhead reading, screen off/locked, camera denial/contention, no Usage access,
+   and missing optional motion/proximity sensors.
+7. App UI closed, cold launch/data-preserving APK replacement, and fresh versus
+   expired personal-calibration positions.
+
+Report false-looking, false-away, unknown duration and source coverage separately.
+Keep camera-only accuracy evaluation separate from the sensor-estimate trials;
+do not feed the newly combined UI events into the camera evaluator as gaze truth.
+Do not export images, landmarks, typed text or raw sensor streams. The bundled
+MediaPipe model and CPU runtime remain unchanged; no GPU training or network
+inference is introduced by these fixes.
+
+
+## November 16 gaze correction and main integration
+
+The reported 72/15 values came from fixed classification constants in both the
+uncalibrated classifier and personal profile. Policy `gaze-heuristic-5` computes
+continuous heuristic signal strength from the current bilateral eyelid/blink
+visibility, distance from the accepted direction boundary and channel agreement.
+Unknown direction, including a transition, has zero direction support. This is
+not a model probability or independently established accuracy; the existing screen
+now labels it signal strength.
+
+Two bounded reading corrections address false uncertainty: tightly central,
+individually corroborated horizontal vergence is allowed; a tiny central vertical
+iris offset no longer contradicts a downward expression coefficient by itself.
+Strong opposed/perpendicular directions, displaced eyes, closed/occluded eyes,
+pose uncertainty, missing faces and stale frames still withdraw the gaze claim.
+These regressions are synthetic boundary checks, not a new physical benchmark.
+MediaPipe's [Face Landmarker documentation](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker)
+describes its blendshape outputs as expression coefficients; they are not calibrated
+screen-relative gaze angles.
+
+A saved profile for another camera position/rotation previously forced every
+frame unknown. The runtime now selects fresh uncalibrated evidence for that
+position and reports `uncalibrated_camera_position`; the saved checked profile is
+retained and selected again when its original camera geometry returns. Collection
+still suspends attention decisions, and a checked profile is never applied to a
+mismatched position.
+
+No Android device was connected during this follow-up. A new physical reading /
+eye-only look-away / rotation trial remains required before claiming improved
+accuracy. No compressor, GPU, remote session or remote model was accessed.

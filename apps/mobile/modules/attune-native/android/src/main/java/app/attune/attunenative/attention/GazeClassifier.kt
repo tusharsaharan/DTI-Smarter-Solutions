@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.PI
+import kotlin.math.sqrt
 
 data class GazePoint(val x: Float, val y: Float, val z: Float = 0f)
 
@@ -126,9 +127,22 @@ object GazeQuality {
   }
 }
 
+/** Continuous measurement support, never a probability or an accuracy estimate. */
+internal object GazeEvidenceStrength {
+  fun score(frame: GazeFrame, boundaryMargin: Float, agreement: Float): Float {
+    val left = frame.left ?: return 0f
+    val right = frame.right ?: return 0f
+    val openness = ((minOf(left.openness, right.openness) - .1f) / .15f).coerceIn(0f, 1f)
+    val blink = listOfNotNull(frame.blinkLeft, frame.blinkRight).maxOrNull()
+    val visibility = if (blink == null) openness else minOf(openness, (1f - blink / .55f).coerceIn(0f, 1f))
+    return (.05f + .9f * (.45f * visibility + .35f * boundaryMargin.coerceIn(0f, 1f) +
+      .2f * agreement.coerceIn(0f, 1f))).coerceIn(.05f, .95f)
+  }
+}
+
 /** Conservative heuristics over actual model output; confidence is evidence strength, not calibrated accuracy. */
 class GazeClassifier(private val calibratedEvidence: ((GazeFrame) -> AttentionClassification)? = null) {
-  companion object { const val VERSION = "gaze-heuristic-3" }
+  companion object { const val VERSION = "gaze-heuristic-5" }
   private var lastTime: Long? = null
   private var candidate: AttentionLabel? = null
   private var candidateSince = 0L
@@ -148,7 +162,7 @@ class GazeClassifier(private val calibratedEvidence: ((GazeFrame) -> AttentionCl
     val evidence = evidence(frame)
     if (evidence.label == AttentionLabel.UNKNOWN) {
       candidate = null; candidateFrames = 0; stable = null
-      return evidence
+      return evidence.copy(confidence = 0f)
     }
     if (candidate != evidence.label) {
       stable = null
@@ -158,7 +172,7 @@ class GazeClassifier(private val calibratedEvidence: ((GazeFrame) -> AttentionCl
     // A first contradictory frame immediately withdraws the old claim; never let smoothing
     // keep saying 'looking' after the eyes have moved away (or the reverse).
     return stable?.takeIf { it.label == evidence.label }
-      ?: result(AttentionLabel.UNKNOWN, 0.25f, "gaze_transition")
+      ?: result(AttentionLabel.UNKNOWN, 0f, "gaze_transition")
   }
 
   private fun evidence(frame: GazeFrame): AttentionClassification {
@@ -168,37 +182,87 @@ class GazeClassifier(private val calibratedEvidence: ((GazeFrame) -> AttentionCl
     val r = frame.right!!
     val lb = frame.leftDirection!!
     val rb = frame.rightDirection!!
+    // Nearby screen reading can converge the eyes slightly. Permit horizontal
+    // vergence only when every individual iris and blend direction is safely
+    // central; strong opposing eyes or vertical/channel conflict still abstain.
+    val centralVergence = listOf(l, r).all { ellipse(it.x, it.y, .18f, .10f) < 1f } &&
+      listOf(lb, rb).all { ellipse(it.x, it.y, .18f, .24f) < 1f }
+    // A tiny iris offset above the canthus midpoint can coexist with downward
+    // expression coefficients during reading. Only the tightly central iris
+    // envelope gets this exception, never displaced or opposing eye evidence.
+    val neutralReadingDown = listOf(l, r).all { ellipse(it.x, it.y, .18f, .10f) < 1f } &&
+      listOf(lb, rb).all { abs(it.x) < .18f && it.y >= 0f }
     // These deadbands ignore tiny neutral jitter, not meaningful opposing directions.
-    if (opposed(l.x, r.x, 0.08f, 0.08f) || opposed(l.y, r.y, 0.04f, 0.04f))
-      return result(AttentionLabel.UNKNOWN, 0.15f, "eyes_disagree")
-    if (opposed(lb.x, rb.x, 0.08f, 0.08f) || opposed(lb.y, rb.y, 0.08f, 0.08f))
-      return result(AttentionLabel.UNKNOWN, 0.15f, "eye_directions_disagree")
+    if ((!centralVergence && opposed(l.x, r.x, 0.08f, 0.08f)) || opposed(l.y, r.y, 0.04f, 0.04f))
+      return result(AttentionLabel.UNKNOWN, 0f, "eyes_disagree")
+    if ((!centralVergence && opposed(lb.x, rb.x, 0.08f, 0.08f)) || opposed(lb.y, rb.y, 0.08f, 0.08f))
+      return result(AttentionLabel.UNKNOWN, 0f, "eye_directions_disagree")
     if (listOf(l to lb, r to rb).any { (iris, blend) ->
-        opposed(iris.x, blend.x, 0.08f, 0.08f) || opposed(iris.y, blend.y, 0.04f, 0.08f)
-      }) return result(AttentionLabel.UNKNOWN, 0.15f, "eye_direction_conflict")
+        opposed(iris.x, blend.x, 0.08f, 0.08f) ||
+          (!neutralReadingDown && opposed(iris.y, blend.y, 0.04f, 0.08f))
+      }) return result(AttentionLabel.UNKNOWN, 0f, "eye_direction_conflict")
+    val irisDirections = listOf(EyeDirection(l.x / 0.43f, l.y / 0.24f), EyeDirection(r.x / 0.43f, r.y / 0.24f))
+    val blendDirections = listOf(EyeDirection(lb.x / 0.4f, lb.y / 0.47f), EyeDirection(rb.x / 0.4f, rb.y / 0.47f))
+    val strongBlend = blendDirections.map { hypot(it.x, it.y) > 1f }
+    // Perpendicular evidence need not have opposite signs. Keep its rejection
+    // ahead of the reading exception; near-neutral iris offsets have no reliable bearing.
+    if (strongBlend.all { it } && !sameDirection(blendDirections[0], blendDirections[1]))
+      return result(AttentionLabel.UNKNOWN, 0f, "eye_directions_disagree")
+    if (irisDirections.indices.any { i -> !neutralReadingDown && strongBlend[i] && hypot(irisDirections[i].x, irisDirections[i].y) > 0.25f &&
+        !sameDirection(irisDirections[i], blendDirections[i])
+      }) return result(AttentionLabel.UNKNOWN, 0f, "eye_direction_conflict")
 
-    // Width-normalized vertical thresholds are deliberately separate from blend coefficients.
-    // All four observations must agree; pooled means are diagnostics, never evidence.
-    val directions = listOf(EyeDirection(l.x / 0.43f, l.y / 0.24f), EyeDirection(r.x / 0.43f, r.y / 0.24f),
-      EyeDirection(lb.x / 0.4f, lb.y / 0.47f), EyeDirection(rb.x / 0.4f, rb.y / 0.47f))
+    // Blendshapes are expression coefficients, not screen-relative gaze angles. In
+    // particular, a high eyeLookDown score can accompany centered, open irises while
+    // reading below a front camera. Do not require an arbitrary "neutral" expression
+    // score to accept otherwise consistent bilateral geometry. Actual opposing
+    // directions, closed eyes and uncertain head pose still withdraw the claim.
+    if (abs(frame.yaw) >= 0.19f || frame.pitch !in 0.23f..0.67f)
+      return result(AttentionLabel.UNKNOWN, 0f, "head_pose_uncertain")
+    val centered = listOf(l, r).all { ellipse(it.x, it.y, 0.34f, 0.19f) < 1f }
+    if (centered) {
+      val corroborated = listOf(lb, rb).all { ellipse(it.x, it.y, 0.30f, 0.36f) < 1f }
+      // The screen can lie below the camera, not arbitrarily far left/right/up.
+      // Do not turn unexplained horizontal/upward expression conflicts into looking.
+      val readingDown = listOf(lb, rb).all { abs(it.x) < 0.30f && it.y >= 0f }
+      val irisMargin = 1f - listOf(l, r).maxOf { sqrt(ellipse(it.x, it.y, .34f, .19f)) }
+      val blendMargin = 1f - listOf(lb, rb).maxOf { sqrt(ellipse(it.x, it.y, .30f, .36f)) }
+      val agreement = 1f - maxOf(abs(l.x - r.x) / .68f, abs(l.y - r.y) / .38f,
+        abs(lb.x - rb.x) / .60f, abs(lb.y - rb.y) / .72f)
+      val support = GazeEvidenceStrength.score(frame, if (corroborated) minOf(irisMargin, blendMargin) else irisMargin,
+        agreement) * if (corroborated) 1f else .75f
+      return if (corroborated || readingDown) result(AttentionLabel.ATTENDED, support,
+        if (corroborated) "eyes_toward_screen" else "iris_geometry_toward_screen")
+        else result(AttentionLabel.UNKNOWN, 0f, "eye_direction_conflict")
+    }
+
+    // A negative claim still requires both irises and matching expression directions.
+    // Pooled means are diagnostics, never evidence.
+    val directions = irisDirections + blendDirections
     val away = directions.map { it.x * it.x + it.y * it.y > 1f }
     if (away.any { it } && (!away.all { it } || !directions.indices.all { i ->
         (i + 1 until directions.size).all { j -> sameDirection(directions[i], directions[j]) }
-      })) return result(AttentionLabel.UNKNOWN, 0.2f, "eye_direction_conflict")
-    // Uncalibrated pose cannot establish away, or rule out eye compensation.
-    if (abs(frame.yaw) >= 0.19f || frame.pitch !in 0.23f..0.67f)
-      return result(AttentionLabel.UNKNOWN, 0.2f, "head_pose_uncertain")
-    if (away.all { it }) return result(AttentionLabel.PASSIVE, 0.72f, "eyes_looking_away")
-    val centered = listOf(l, r).all { ellipse(it.x, it.y, 0.34f, 0.19f) < 1f } &&
-      listOf(lb, rb).all { ellipse(it.x, it.y, 0.30f, 0.36f) < 1f }
-    return if (centered) result(AttentionLabel.ATTENDED, 0.72f, "eyes_toward_screen")
-      else result(AttentionLabel.UNKNOWN, 0.25f, "gaze_near_boundary")
+      })) return result(AttentionLabel.UNKNOWN, 0f, "eye_direction_conflict")
+    if (away.all { it }) {
+      // Without an explicit screen check, down relative to the camera can still be
+      // the phone's lower screen. Only a frozen personal profile can resolve that.
+      if (directions.all { it.y > 0f && abs(it.y) >= abs(it.x) })
+        return result(AttentionLabel.UNKNOWN, 0f, "downward_gaze_needs_personal_check")
+      val boundaryMargin = directions.minOf { hypot(it.x, it.y) - 1f }
+      val agreement = directions.indices.minOf { i -> (i + 1 until directions.size).minOfOrNull { j ->
+        val a = directions[i]; val b = directions[j]
+        (a.x * b.x + a.y * b.y) / (hypot(a.x, a.y) * hypot(b.x, b.y))
+      } ?: 1f }
+      return result(AttentionLabel.PASSIVE, GazeEvidenceStrength.score(frame, boundaryMargin, agreement), "eyes_looking_away")
+    }
+    return result(AttentionLabel.UNKNOWN, 0f, "gaze_near_boundary")
   }
 
   private fun opposed(a: Float, b: Float, aDeadband: Float, bDeadband: Float) =
     abs(a) > aDeadband && abs(b) > bDeadband && a * b < 0f
   private fun sameDirection(a: EyeDirection, b: EyeDirection) =
     a.x * b.x + a.y * b.y >= 0.7f * hypot(a.x, a.y) * hypot(b.x, b.y)
-  private fun result(label: AttentionLabel, confidence: Float, reason: String) = AttentionClassification(label, confidence, "camera", reason)
+  private fun result(label: AttentionLabel, confidence: Float, reason: String) =
+    AttentionClassification(label, if (label == AttentionLabel.UNKNOWN) 0f else confidence, "camera", reason)
   private fun ellipse(x: Float, y: Float, width: Float, height: Float) = (x / width) * (x / width) + (y / height) * (y / height)
 }

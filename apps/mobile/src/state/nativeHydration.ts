@@ -1,8 +1,9 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import type { FeatureKey } from '@attune/design-tokens';
 import { getAttuneNative, type AmbientSampleEvent, type NotificationRankedEvent } from '../../modules/attune-native';
-import { setState } from './store';
-import { mapAttentionHistory, mapAttentionLive } from './attentionContract';
+import { getState, setState } from './store';
+import { expireAttentionLive, mapAttentionHistory, mapAttentionLive } from './attentionContract';
+import { restoreAttentionSensing } from './attentionActions';
 import { mapFocusStatus } from './focusContract';
 import {
   normalizeEnvironment,
@@ -14,6 +15,7 @@ import {
   notificationMeaning,
 } from './nativeContract';
 import type {
+  AttentionLiveStatus,
   ContextSnapshot,
   FeatureMode,
   FeatureStatus,
@@ -92,18 +94,36 @@ function nativeMode(enabled: boolean, available: boolean, fallback: boolean): Fe
   return 'off';
 }
 
+function deriveAttentionStatus(
+  snapshot: JsonMap,
+  permissions: Record<PermissionKey, PermissionStatus>,
+  enabled: boolean,
+  live = mapAttentionLive(asMap(snapshot.attention)),
+): FeatureStatus {
+  const usageReady = permissions.usageAccess === 'granted';
+  const cameraRunning = asMap(snapshot.camera).running === true;
+  const sensorsRunning = asMap(snapshot.attentionSensors).running === true;
+  const knownGaze = live.source === 'camera' && live.confidence > 0 &&
+    ['Likely looking at screen', 'Likely looking away'].includes(live.label);
+  const source = live.source === 'camera' ? 'camera' : live.source === 'sensors' ? 'sensor estimate' : 'usage baseline';
+  return {
+    key: 'attention', enabled,
+    mode: nativeMode(enabled, usageReady && cameraRunning && knownGaze, usageReady || sensorsRunning),
+    headline: !enabled ? 'True Screen Time is off' : !usageReady ? 'Usage access is required'
+      : cameraRunning || sensorsRunning ? `${live.label} · ${source}`
+        : (asNumber(asMap(snapshot.usageWindow).foregroundMs) ?? 0) > 0 ? 'Usage baseline active · camera optional'
+          : 'Waiting for real usage on this phone',
+    missing: usageReady ? [] : ['usageAccess'],
+  };
+}
+
 export function deriveFeatureStatuses(
   snapshot: JsonMap,
   permissions: Record<PermissionKey, PermissionStatus>,
   enabled: Record<FeatureKey, boolean>,
 ): Record<FeatureKey, FeatureStatus> {
   const connected = asBoolean(snapshot.notificationListenerConnected) === true;
-  const camera = asMap(snapshot.camera);
-  const attentionSensors = asMap(snapshot.attentionSensors);
-  const liveAttention = mapAttentionLive(asMap(snapshot.attention));
   const ambient = asMap(snapshot.ambient);
-  const usage = asMap(snapshot.usageWindow);
-  const usageReady = permissions.usageAccess === 'granted';
   const micReady = permissions.microphone === 'granted';
   const notifyAccessReady = permissions.notificationAccess === 'granted';
   const postReady = permissions.postNotifications !== 'denied';
@@ -111,10 +131,7 @@ export function deriveFeatureStatuses(
   const dndReady = permissions.dndPolicy === 'granted';
   const focus = mapFocusStatus(snapshot.focus);
   const keyboardReady = permissions.keyboardEnabled === 'granted';
-  const cameraRunning = asBoolean(camera.running) === true;
-  const sensorsRunning = asBoolean(attentionSensors.running) === true;
   const ambientRunning = asBoolean(ambient.running) === true;
-  const usageForeground = asNumber(usage.foregroundMs) ?? 0;
   const contextStatus = asMap(snapshot.context);
   const contextAvailable = snapshot.calendarBusy === true || asString(snapshot.foregroundPackage) !== undefined || contextStatus.foregroundAppAvailable === true;
 
@@ -159,19 +176,7 @@ export function deriveFeatureStatuses(
           : focus?.reason ?? 'Upload your timetable to learn busy times',
       missing: !dndReady ? ['dndPolicy'] : permissions.postNotifications === 'denied' ? ['postNotifications'] : [],
     },
-    attention: {
-      key: 'attention',
-      enabled: enabled.attention,
-      mode: nativeMode(enabled.attention, cameraRunning && liveAttention.source === 'camera' && liveAttention.confidence > 0, usageReady || sensorsRunning),
-      headline: !usageReady
-        ? 'Usage access is required'
-        : cameraRunning || sensorsRunning
-          ? `${liveAttention.label} · ${liveAttention.source === 'camera' ? 'camera' : 'sensor estimate'}`
-          : usageForeground > 0
-            ? 'Usage baseline active · camera optional'
-            : 'Waiting for real usage on this phone',
-      missing: usageReady ? [] : ['usageAccess'],
-    },
+    attention: deriveAttentionStatus(snapshot, permissions, enabled.attention),
     volume: {
       key: 'volume',
       enabled: enabled.volume,
@@ -293,6 +298,7 @@ function applyNativeState(
   ambientHistory: JsonMap[],
   dndHistory: JsonMap[] | null,
   attentionHistory: JsonMap[] | null,
+  applyAttentionSnapshot = true,
 ) {
   const ambientMap = asMap(snapshot.ambient);
   const latestAmbient = asNumber(ambientMap.lastDb) === undefined
@@ -331,7 +337,11 @@ function applyNativeState(
       .filter((sample): sample is VolumeSample => sample !== null);
     return {
       permissions,
-      features: deriveFeatureStatuses({ ...snapshot, ...interruptibility }, permissions, enabled),
+      features: {
+        ...deriveFeatureStatuses({ ...snapshot, ...interruptibility }, permissions, enabled),
+        ...(!applyAttentionSnapshot ? { attention: deriveAttentionStatus(snapshot, permissions, enabled.attention,
+          state.attentionLive ?? mapAttentionLive({})) } : {}),
+      },
       context,
       notifications,
       keyboard: (() => {
@@ -356,7 +366,7 @@ function applyNativeState(
       focus,
       focusLog: dndHistory === null ? state.focusLog : mapFocusEvents(dndHistory),
       attention: attentionHistory === null ? state.attention : mapAttentionHistory(attentionHistory),
-      attentionLive: mapAttentionLive(asMap(snapshot.attention)),
+      attentionLive: !enabled.attention ? null : applyAttentionSnapshot ? mapAttentionLive(asMap(snapshot.attention)) : state.attentionLive,
       volume: nativeAmbient.length > 0
         ? nativeAmbient.reduce(appendVolumeSample, state.volume)
         : latestAmbient
@@ -373,10 +383,37 @@ export function startNativeHydration(): () => void {
   let disposed = false;
   let refreshing = false;
   let lastAttentionRefresh = 0;
+  let restoreOnForeground = true;
+  let attentionEventGeneration = 0;
+  let attentionExpiry: ReturnType<typeof setTimeout> | undefined;
   const subscriptions: NativeSubscription[] = [];
+  const armAttentionExpiry = () => {
+    if (attentionExpiry !== undefined) clearTimeout(attentionExpiry);
+    const current = getState().attentionLive;
+    const deadlines = [current?.validUntilMs, current?.motionValidUntilMs].filter((value): value is number => value !== undefined);
+    if (deadlines.length === 0 || disposed) return;
+    const deadline = Math.min(...deadlines);
+    attentionExpiry = setTimeout(() => {
+      if (disposed) return;
+      setState((state) => {
+        const live = state.attentionLive ? expireAttentionLive(state.attentionLive) : null;
+        if (live === state.attentionLive) return {};
+        return {
+          attentionLive: live,
+          features: live?.label === state.attentionLive?.label ? state.features
+            : { ...state.features, attention: { ...state.features.attention,
+              mode: state.features.attention.mode === 'full' ? 'reduced' : state.features.attention.mode,
+              headline: 'Waiting for a fresh attention reading',
+            } },
+        };
+      });
+      armAttentionExpiry();
+    }, Math.max(0, deadline - Date.now()) + 1);
+  };
   const refresh = async () => {
     if (disposed || refreshing) return;
     refreshing = true;
+    const attentionGeneration = attentionEventGeneration;
     const [statusResult, contextResult, recordsResult, ambientResult, dndResult, attentionResult] = await Promise.allSettled([
       native.getStatusSnapshot(),
       native.getInterruptibility(),
@@ -385,15 +422,32 @@ export function startNativeHydration(): () => void {
       native.getHistory('dnd', 100),
       native.getHistory('attention', 90),
     ]);
+    if (disposed) { refreshing = false; return; }
+    let status = statusResult.status === 'fulfilled' ? asMap(statusResult.value) : {};
+    if (restoreOnForeground && statusResult.status === 'fulfilled' && AppState.currentState === 'active') {
+      restoreOnForeground = false;
+      const restarted = await restoreAttentionSensing({
+        enabled: getState().features.attention.enabled,
+        foreground: AppState.currentState === 'active',
+        sensorsRunning: asMap(status.attentionSensors).running === true,
+        cameraRunning: asMap(status.camera).running === true,
+        cameraGranted: readPermission(status, 'camera') === 'granted',
+      }, () => native.startService('attention'));
+      if (restarted) {
+        if (!getState().features.attention.enabled) await native.stopService('attention').catch(() => false);
+        if (!disposed) status = await native.getStatusSnapshot().then(asMap).catch(() => status);
+      }
+    }
     refreshing = false;
     if (disposed) return;
-    const status = statusResult.status === 'fulfilled' ? asMap(statusResult.value) : {};
     const context = contextResult.status === 'fulfilled' ? asMap(contextResult.value) : {};
     const records = recordsResult.status === 'fulfilled' ? recordsResult.value : [];
     const ambientHistory = ambientResult.status === 'fulfilled' ? ambientResult.value : [];
     const dndHistory = dndResult.status === 'fulfilled' ? historyRecords(dndResult.value, 'records') : null;
     const attentionHistory = attentionResult.status === 'fulfilled' ? historyRecords(attentionResult.value, 'records') : null;
-    applyNativeState(status, context, records, ambientHistory, dndHistory, attentionHistory);
+    applyNativeState(status, context, records, ambientHistory, dndHistory, attentionHistory,
+      attentionGeneration === attentionEventGeneration);
+    armAttentionExpiry();
   };
 
   subscriptions.push(native.addListener('onNotificationRanked', (event) => {
@@ -409,7 +463,16 @@ export function startNativeHydration(): () => void {
     void refresh();
   }));
   subscriptions.push(native.addListener('onAttentionFrame', (event) => {
-    setState({ attentionLive: mapAttentionLive(event) });
+    attentionEventGeneration += 1;
+    if (!getState().features.attention.enabled) return;
+    const live: AttentionLiveStatus = mapAttentionLive(event);
+    setState((state) => ({
+      attentionLive: live,
+      features: { ...state.features, attention: deriveAttentionStatus({
+        camera: { running: event.source === 'camera' }, attentionSensors: event.sensorStatus,
+      }, state.permissions, state.features.attention.enabled, live) },
+    }));
+    armAttentionExpiry();
     if (Date.now() - lastAttentionRefresh >= 15_000) {
       lastAttentionRefresh = Date.now();
       void refresh();
@@ -417,12 +480,13 @@ export function startNativeHydration(): () => void {
   }));
 
   const appStateListener = AppState.addEventListener('change', (next: AppStateStatus) => {
-    if (next === 'active') void refresh();
+    if (next === 'active') { restoreOnForeground = true; void refresh(); }
   });
   void refresh();
 
   return () => {
     disposed = true;
+    if (attentionExpiry !== undefined) clearTimeout(attentionExpiry);
     subscriptions.forEach((subscription) => subscription.remove());
     appStateListener.remove();
   };

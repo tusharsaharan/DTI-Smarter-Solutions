@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import app.attune.attunenative.attention.AndroidUsageStatsSource
 import app.attune.attunenative.attention.CameraAttentionRuntime
 import app.attune.attunenative.attention.GazeCalibrationRuntime
 import app.attune.attunenative.attention.UsageStatsAttentionClassifier
@@ -48,7 +47,7 @@ private const val TIMETABLE_REQUEST = 4871
 class AttuneNativeModule : Module() {
   private var observerCount = 0
   private val eventHandler = Handler(Looper.getMainLooper())
-  private val usageSource by lazy { AndroidUsageStatsSource(requireContext()) }
+  private val usageSource by lazy { AttentionMeasurementRecorder.usageSource(requireContext()) }
   private val timetablePromise = AtomicReference<Promise?>(null)
   private val timetableWorker = Executors.newSingleThreadExecutor()
   private val eventListener: (String, Map<String, Any?>) -> Unit = { eventName, payload ->
@@ -366,8 +365,8 @@ class AttuneNativeModule : Module() {
     val context = requireContext()
     val dnd = AndroidDndPolicyController(context)
     val contextSnapshot = AndroidContextSnapshotProvider(context).snapshot()
-    val usageWindow = usageSource.window()
-    val attention = AttentionMeasurementRecorder.currentClassification(context, usageWindow)
+    val usageWindow = usageSource.refreshAttentionEvidence().window
+    val attention = AttentionMeasurementRecorder.currentEvent(context)
     val nowMs = System.currentTimeMillis()
     val dayStartMs = AttentionMeasurementRecorder.localDayStart(nowMs)
     val dailyUsage = usageSource.dailyWindow(dayStartMs, nowMs)
@@ -435,7 +434,7 @@ class AttuneNativeModule : Module() {
           "epsilon" to null
         )
       ),
-      "attention" to attention.toMap(),
+      "attention" to attention,
       "usageWindow" to mapOf(
         "foregroundMs" to dailyUsage.foregroundMs,
         "topPackage" to usageWindow.topPackage,
@@ -492,20 +491,17 @@ class AttuneNativeModule : Module() {
 
   private fun startService(service: String): Boolean {
     val context = requireContext()
-    if (service.trim().lowercase() == "attention") {
+    val requested = service.trim().lowercase()
+    if (requested == "attention" || requested == "camera") {
+      val cameraGranted = hasRuntimePermission(context, Manifest.permission.CAMERA)
+      if (requested == "camera" && !cameraGranted) return false
       // The motion service owns accounting even when camera permission is denied or revoked.
       val sensors = launchForeground(context, Intent(context, app.attune.attunenative.attention.AttuneAttentionSensorService::class.java))
       if (!sensors) return false
-      if (hasRuntimePermission(context, Manifest.permission.CAMERA)) {
-        launchForeground(context, Intent(context, app.attune.attunenative.attention.AttuneAttentionCameraService::class.java))
-      }
-      return sensors
+      val camera = cameraGranted && launchForeground(context, Intent(context, app.attune.attunenative.attention.AttuneAttentionCameraService::class.java))
+      return if (requested == "camera") camera else sensors
     }
-    val intent = when (service.trim().lowercase()) {
-      "camera" -> {
-        if (!hasRuntimePermission(context, Manifest.permission.CAMERA)) return false
-        Intent(context, app.attune.attunenative.attention.AttuneAttentionCameraService::class.java)
-      }
+    val intent = when (requested) {
       "ambient", "audio", "volume" -> {
         if (!hasRuntimePermission(context, Manifest.permission.RECORD_AUDIO)) return false
         Intent(context, app.attune.attunenative.ambient.AttuneAmbientAudioService::class.java)

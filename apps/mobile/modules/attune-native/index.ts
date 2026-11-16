@@ -51,10 +51,25 @@ export type GazeCalibrationStatus = {
   cameraReady: boolean;
 };
 
+export type AttentionSampleEvent = {
+  timestampMs: number;
+  validUntilMs?: number;
+  motionTimestampMs?: number;
+  motionValidUntilMs?: number;
+  label?: string;
+  source?: string;
+  confidence?: number | null;
+  reason?: string;
+  motion?: Record<string, unknown>;
+  sensorStatus?: Record<string, unknown>;
+  cameraReason?: string | null;
+  calibrationStatus?: string;
+};
+
 type AttuneNativeEvents = {
   onNotificationRanked(event: NotificationRankedEvent): void;
   onAmbientSample(event: AmbientSampleEvent): void;
-  onAttentionFrame(event: { timestampMs: number; label?: string; source?: string; confidence?: number; reason?: string }): void;
+  onAttentionFrame(event: AttentionSampleEvent): void;
   onNativeStatusChanged(event: AttuneNativeStatus): void;
 };
 

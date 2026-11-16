@@ -8,7 +8,39 @@ export function attentionSource(value: unknown): AttentionSource {
   return 'usage';
 }
 
-export function mapAttentionLive(record: Record<string, unknown>): AttentionLiveStatus {
+const asMap = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+const gazeHints: Record<string, string> = {
+  no_face_detected: 'The front camera cannot see your face. Check lighting and keep both eyes in view.',
+  multiple_faces: 'More than one face is visible, so gaze stays unknown.',
+  eyes_not_reliable: 'Both eyes need to be clearly visible to the front camera.',
+  eyes_closed_or_occluded: 'Blinking or an obscured eye interrupted the gaze reading.',
+  eye_direction_conflict: 'Eye signals disagree. Try Personal gaze check in your usual reading position.',
+  eyes_disagree: 'Eye signals disagree. Try Personal gaze check in your usual reading position.',
+  eye_directions_disagree: 'Eye signals disagree. Try Personal gaze check in your usual reading position.',
+  head_pose_uncertain: 'This head position needs Personal gaze check, or a clearer view of both eyes.',
+  gaze_near_boundary: 'Try Personal gaze check to distinguish the screen edge from looking away.',
+  downward_gaze_needs_personal_check: 'Looking down can mean the lower screen. Personal gaze check helps distinguish it.',
+  outside_calibrated_position: 'The phone or head position differs from your saved check. Return to that position or check again.',
+  gaze_calibration_position_or_age_changed: 'Your saved check does not match this camera position. Run Personal gaze check again.',
+  calibrated_eye_direction_uncertain: 'Gaze is near your checked boundary. Keep your usual reading position or check again.',
+};
+
+export function expireAttentionLive(live: AttentionLiveStatus, nowMs = Date.now()): AttentionLiveStatus {
+  const attentionExpired = live.validUntilMs !== undefined && nowMs >= live.validUntilMs;
+  const motionExpired = live.motionValidUntilMs !== undefined ? nowMs >= live.motionValidUntilMs : attentionExpired;
+  if (!attentionExpired && !motionExpired) return live;
+  return {
+    ...live,
+    ...(attentionExpired ? { label: 'Attention uncertain', confidence: 0, reason: 'Waiting for a fresh reading',
+      cameraHint: undefined, validUntilMs: undefined } : {}),
+    ...(motionExpired ? { phonePosition: 'Position unavailable', phoneMovement: 'No fresh motion reading',
+      motionValidUntilMs: undefined } : {}),
+  };
+}
+
+export function mapAttentionLive(record: Record<string, unknown>, nowMs = Date.now()): AttentionLiveStatus {
   const source = attentionSource(record.source);
   const label = typeof record.label === 'string' ? record.label : 'UNKNOWN';
   const labels: Record<string, string> = {
@@ -19,12 +51,50 @@ export function mapAttentionLive(record: Record<string, unknown>): AttentionLive
     USAGE_ONLY: 'Foreground time · attention unknown',
     UNKNOWN: 'Attention uncertain',
   };
-  return {
+  const motion = asMap(record.motion);
+  const sensors = asMap(record.sensorStatus);
+  const positions: Record<string, string> = {
+    face_up: 'Flat, screen facing up', face_down: 'Flat, screen facing down',
+    upright: 'Phone upright', tilted: 'Phone tilted', unknown: 'Position settling',
+  };
+  const active = [
+    ['accelerometerRegistered', 'Accelerometer'], ['gravityRegistered', 'Gravity'],
+    ['gyroscopeRegistered', 'Gyroscope'], ['proximityRegistered', 'Proximity'],
+  ].filter(([key]) => sensors[key] === true).map(([, name]) => name);
+  const cameraReason = typeof record.cameraReason === 'string' ? record.cameraReason : record.source === 'camera' ? record.reason : undefined;
+  const time = typeof record.timestampMs === 'number' && Number.isFinite(record.timestampMs) ? record.timestampMs : undefined;
+  // Legacy payloads may omit a deadline, but receipt time must never renew their evidence.
+  const deadline = record.validUntilMs === undefined ? time === undefined ? undefined : time + 2_000
+    : typeof record.validUntilMs === 'number' && Number.isFinite(record.validUntilMs) ? record.validUntilMs : undefined;
+  const claimsAttention = label === 'ATTENDED' || label === 'PASSIVE' || label === 'GLANCE';
+  const validClaimSource = label !== 'ATTENDED' && label !== 'PASSIVE' ||
+    ['camera', 'sensor_fusion', 'interaction', 'sensors'].includes(typeof record.source === 'string' ? record.source : '');
+  const invalidTiming = (claimsAttention || record.validUntilMs !== undefined) &&
+    (deadline === undefined || time === undefined || time < 0 || time > nowMs || deadline - time > 2_000 || deadline < time);
+  const motionTime = record.motionTimestampMs === undefined ? time
+    : typeof record.motionTimestampMs === 'number' && Number.isFinite(record.motionTimestampMs) ? record.motionTimestampMs : undefined;
+  const motionDeadline = record.motionValidUntilMs === undefined ? deadline
+    : typeof record.motionValidUntilMs === 'number' && Number.isFinite(record.motionValidUntilMs) ? record.motionValidUntilMs : undefined;
+  const hasMotion = motion.reliable === true || motion.postureReliable === true;
+  const invalidMotionTiming = hasMotion && (motionDeadline === undefined || motionTime === undefined || motionTime < 0 ||
+    motionTime > nowMs || motionDeadline < motionTime || motionDeadline - motionTime > 2_000);
+  const live: AttentionLiveStatus = {
     label: labels[label] ?? labels.UNKNOWN,
     source,
-    confidence: Math.min(1, finite(record.confidence)),
+    confidence: label === 'UNKNOWN' || !Object.hasOwn(labels, label) ? 0 : Math.min(1, finite(record.confidence)),
     reason: typeof record.reason === 'string' ? record.reason.replaceAll('_', ' ') : 'No fresh reading',
+    phonePosition: motion.postureReliable === true && typeof motion.posture === 'string'
+      ? positions[motion.posture] ?? 'Position unavailable' : 'Position unavailable',
+    phoneMovement: motion.reliable === true ? motion.moving === true ? 'Moving' : motion.still === true ? 'Still' : 'Movement settling' : 'Motion unavailable',
+    sensorSummary: active.length > 0 ? active.join(' · ') : sensors.state === 'starting' ? 'Motion sensors starting' : 'No active motion sensors',
+    cameraHint: (typeof cameraReason === 'string' ? gazeHints[cameraReason] : undefined) ??
+      (record.calibrationStatus === 'uncalibrated_camera_position'
+        ? 'This camera position uses the uncalibrated estimate. Your saved Personal gaze check is kept for its original position.'
+        : undefined),
+    validUntilMs: invalidTiming || !validClaimSource ? nowMs : deadline,
+    motionValidUntilMs: invalidMotionTiming ? nowMs : hasMotion ? motionDeadline : undefined,
   };
+  return expireAttentionLive(live, nowMs);
 }
 
 export function mapAttentionHistory(records: Record<string, unknown>[]): AttentionDay[] {

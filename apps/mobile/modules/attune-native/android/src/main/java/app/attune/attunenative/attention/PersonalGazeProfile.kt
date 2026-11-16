@@ -23,20 +23,31 @@ data class PersonalGazeProfile(
     if ((8..13).any { abs(d[it]) > 1f }) return result(AttentionLabel.UNKNOWN, "outside_calibrated_position")
     if ((0..7).all { abs(d[it]) <= 1f }) {
       if ((14 until DIMENSIONS).any { abs(d[it]) > 1f }) return result(AttentionLabel.UNKNOWN, "calibrated_eyes_disagree")
-      return result(AttentionLabel.ATTENDED, "calibrated_eyes_toward_screen")
+      val margin = 1f - (0..13).maxOf { abs(d[it]) }
+      val agreement = 1f - (14 until DIMENSIONS).maxOf { abs(d[it]) }
+      return result(AttentionLabel.ATTENDED, "calibrated_eyes_toward_screen",
+        GazeEvidenceStrength.score(frame, margin, agreement))
     }
     // Require both irises AND the corresponding per-eye blend directions to agree.
     // These are correlated model outputs, not independent votes or calibrated probability.
-    val away = listOf(listOf(0, 2, 4, 6), listOf(1, 3, 5, 7)).any { axis ->
-      axis.all { d[it] > 1.35f } || axis.all { d[it] < -1.35f }
-    }
-    return if (away) result(AttentionLabel.PASSIVE, "calibrated_eyes_looking_away")
+    val axes = listOf(listOf(0, 2, 4, 6), listOf(1, 3, 5, 7))
+    val awayAxis = axes.maxByOrNull { axis -> maxOf(axis.minOf { d[it] }, axis.minOf { -d[it] }) }!!
+    val margin = maxOf(awayAxis.minOf { d[it] }, awayAxis.minOf { -d[it] }) - 1.35f
+    val agreement = awayAxis.minOf { abs(d[it]) } / awayAxis.maxOf { abs(d[it]) }.coerceAtLeast(.001f)
+    return if (margin > 0f) result(AttentionLabel.PASSIVE, "calibrated_eyes_looking_away",
+      GazeEvidenceStrength.score(frame, margin, agreement))
       else result(AttentionLabel.UNKNOWN, "calibrated_eye_direction_uncertain")
   }
 
   companion object {
+    const val STORAGE_VERSION = "gaze-profile-1"
     const val DIMENSIONS = 22
     const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+    // Classifier policy can change without discarding a checked profile whose
+    // feature coordinates and storage contract have not changed.
+    fun supportsStorageVersion(profileVersion: String, classifierVersion: String): Boolean =
+      profileVersion == STORAGE_VERSION ||
+        (profileVersion.isEmpty() && classifierVersion in setOf("gaze-heuristic-3", "gaze-heuristic-4", "gaze-heuristic-5"))
     // x/y iris coordinates, x/y per-eye blends, yaw/pitch, face span, centre x/y, roll.
     private val MIN_RADII = listOf(.075f, .045f, .075f, .045f, .07f, .07f, .07f, .07f, .10f, .10f, .04f, .10f, .10f, .18f,
       .08f, .06f, .10f, .10f, .12f, .12f, .12f, .12f)
@@ -89,7 +100,7 @@ data class PersonalGazeProfile(
       return ordered[((ordered.size - 1) * q).toInt()]
     }
 
-    private fun result(label: AttentionLabel, reason: String) =
-      AttentionClassification(label, if (label == AttentionLabel.UNKNOWN) .15f else .72f, "camera", reason)
+    private fun result(label: AttentionLabel, reason: String, evidenceStrength: Float = 0f) =
+      AttentionClassification(label, if (label == AttentionLabel.UNKNOWN) 0f else evidenceStrength, "camera", reason)
   }
 }

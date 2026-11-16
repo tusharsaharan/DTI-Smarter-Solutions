@@ -43,7 +43,9 @@ class AttuneAttentionSensorService : Service() {
               recordingScreenOn = false
             }
           }.onFailure {
-            AttentionSensorRuntime.status = AttentionSensorRuntime.status.copy(error = "attention_measurement_failed")
+            postActiveAttentionStatusUpdate(active, dispatch = { update -> handler.post { update() } }) {
+              AttentionSensorRuntime.status = AttentionSensorRuntime.status.copy(error = "attention_measurement_failed")
+            }
           }
         } finally {
           samplePending.set(false)
@@ -115,6 +117,9 @@ class AttuneAttentionSensorService : Service() {
   override fun dump(fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
     // Preserve derived camera failure diagnostics after its foreground service stops.
     writer.println("ATTUNE_CAMERA_STATUS " + com.google.gson.Gson().toJson(CameraAttentionRuntime.status.toMap(diagnostics = true)))
+    // Only derived posture/availability is exposed; no raw vectors or sensor history are persisted.
+    writer.println("ATTUNE_SENSOR_STATUS " + com.google.gson.Gson().toJson(AttentionSensorRuntime.status.toMap()))
+    writer.println("ATTUNE_MOTION_SNAPSHOT " + com.google.gson.Gson().toJson(AttentionSensorRuntime.snapshot().toMap()))
   }
 
   companion object {

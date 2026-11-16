@@ -406,7 +406,7 @@ class AndroidCameraAttentionSource(private val context: Context, private val onU
             captureToResultMs = completed - time.observedElapsedMs, rotationDegrees = rotation,
             gazeDiagnostics = frame.diagnostics(), cameraKey = key, calibrationRevision = decision.revision,
             calibrationStatus = decision.calibrationStatus)
-          AttuneEventHub.publish("onAttentionFrame", CameraAttentionRuntime.event())
+          AttuneEventHub.publish("onAttentionFrame", AttentionMeasurementRecorder.currentEvent(context))
           expiryHandler.removeCallbacksAndMessages(null)
           expiryHandler.postDelayed({
             publications.publish(pending.generation) {
@@ -437,7 +437,7 @@ class AndroidCameraAttentionSource(private val context: Context, private val onU
   }
 
   private fun publishStatus() {
-    AttuneEventHub.publish("onAttentionFrame", CameraAttentionRuntime.event())
+    AttuneEventHub.publish("onAttentionFrame", AttentionMeasurementRecorder.currentEvent(context))
     AttuneEventHub.publish("onNativeStatusChanged", mapOf("camera" to CameraAttentionRuntime.status.toMap()))
   }
 

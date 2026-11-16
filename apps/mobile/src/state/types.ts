@@ -102,6 +102,12 @@ export interface AttentionLiveStatus {
   source: AttentionSource;
   confidence: number;
   reason: string;
+  phonePosition?: string;
+  phoneMovement?: string;
+  sensorSummary?: string;
+  cameraHint?: string;
+  validUntilMs?: number;
+  motionValidUntilMs?: number;
 }
 
 export interface AttentionDay {

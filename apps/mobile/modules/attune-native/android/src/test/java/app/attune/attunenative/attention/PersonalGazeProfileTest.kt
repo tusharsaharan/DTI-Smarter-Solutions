@@ -17,6 +17,44 @@ internal fun screenTargets(): List<List<GazeFrame>> = listOf(0f to 0f, -.06f to 
 class PersonalGazeProfileTest {
   private fun profile() = PersonalGazeProfile.fit(screenTargets(), "front:270", 1000L)!!
 
+  @Test fun personalEvidenceStrengthRespondsToVisibilityAndCheckedEnvelopeMargin() {
+    val p = profile()
+    val clear = readingFrame()
+    val baseline = p.classify(clear)
+    assertEquals(AttentionLabel.ATTENDED, baseline.label)
+    for (frame in listOf(readingFrame(dx = .08f), clear.copy(blinkLeft = .4f),
+      clear.copy(left = clear.left!!.copy(openness = .13f)))) {
+      val result = p.classify(frame)
+      assertEquals(AttentionLabel.ATTENDED, result.label)
+      assertTrue(result.confidence in 0f..1f)
+      assertTrue(result.confidence < baseline.confidence)
+    }
+    val nearerAway = p.classify(readingFrame(dx = .18f))
+    val fartherAway = p.classify(readingFrame(dx = .4f))
+    assertEquals(AttentionLabel.PASSIVE, nearerAway.label)
+    assertEquals(AttentionLabel.PASSIVE, fartherAway.label)
+    assertTrue(fartherAway.confidence > nearerAway.confidence)
+  }
+
+  @Test fun personalUnknownDirectionHasNoDirectionConfidence() {
+    val p = profile()
+    for (frame in listOf(readingFrame().copy(faceCount = 0), readingFrame().copy(pitch = .6f),
+      readingFrame().copy(leftDirection = EyeDirection(.8f, .65f)))) {
+      val result = p.classify(frame)
+      assertEquals(AttentionLabel.UNKNOWN, result.label)
+      assertEquals(0f, result.confidence, 0f)
+    }
+  }
+
+  @Test fun classifierPolicyUpdatesPreserveCompatibleCheckedProfiles() {
+    assertTrue(PersonalGazeProfile.supportsStorageVersion("", "gaze-heuristic-3"))
+    assertTrue(PersonalGazeProfile.supportsStorageVersion("", "gaze-heuristic-4"))
+    assertTrue(PersonalGazeProfile.supportsStorageVersion("", "gaze-heuristic-5"))
+    assertTrue(PersonalGazeProfile.supportsStorageVersion(PersonalGazeProfile.STORAGE_VERSION, "future-policy"))
+    assertFalse(PersonalGazeProfile.supportsStorageVersion("", "gaze-heuristic-2"))
+    assertFalse(PersonalGazeProfile.supportsStorageVersion("unknown-profile-format", "gaze-heuristic-3"))
+  }
+
   @Test fun calibratesDownwardReadingBaselineAndNaturalVergenceWithoutWideningOtherDirections() {
     val p = profile()
     for (frame in screenTargets().flatten()) assertEquals(AttentionLabel.ATTENDED, p.classify(frame).label)
