@@ -2,186 +2,196 @@ package app.attune.attunenative.notification
 
 import java.util.Locale
 
-enum class SenderTier(val baseScore: Int) {
-  FAMILY(42),
-  CLOSE(34),
-  CLASS(27),
-  WORK(25),
-  UNKNOWN(14)
-}
-
-enum class NotificationFeedback(val adjustment: Int) {
-  NONE(0),
-  OPENED(5),
-  REPLIED(12),
-  DISMISSED(-8),
-  MARKED_IMPORTANT(22),
-  MARKED_NOT_IMPORTANT(-24),
-  FAMILY(0),
-  CLOSE(0),
-  CLASS(0),
-  WORK(0);
+/** Relationship the user explicitly gave a chat or sender. Attune never guesses this. */
+enum class SenderTier(val points: Int, val label: String) {
+  FAMILY(18, "Tagged as family"),
+  CLOSE(12, "Tagged as close friend"),
+  CLASS(8, "Tagged as class"),
+  WORK(8, "Tagged as work"),
+  UNKNOWN(0, "Sender not tagged");
 
   companion object {
-    fun fromWire(value: String): NotificationFeedback? {
-      val normalized = value.trim().replace('-', '_').replace(' ', '_')
-      return values().firstOrNull { it.name.equals(normalized, ignoreCase = true) }
-        ?: when (normalized.lowercase(Locale.ROOT)) {
-          "important" -> MARKED_IMPORTANT
-          "not_important", "notimportant" -> MARKED_NOT_IMPORTANT
-          "family_contact" -> FAMILY
-          "close_contact" -> CLOSE
-          "classmate" -> CLASS
-          "coworker" -> WORK
-          else -> null
-        }
+    fun fromWire(value: String?): SenderTier? {
+      val normalized = value?.trim()?.uppercase(Locale.ROOT) ?: return null
+      return values().firstOrNull { it.name == normalized }
     }
-  }
-
-  fun senderTierOverride(): SenderTier? = when (this) {
-    FAMILY -> SenderTier.FAMILY
-    CLOSE -> SenderTier.CLOSE
-    CLASS -> SenderTier.CLASS
-    WORK -> SenderTier.WORK
-    else -> null
   }
 }
 
-data class UrgencySignals(
-  val explicitUrgency: Boolean = false,
-  val deadline: Boolean = false,
-  val directMention: Boolean = false,
-  val callbackRequest: Boolean = false,
-  val timeSensitive: Boolean = false
-) {
-  val score: Int
-    get() = listOf(
-      explicitUrgency to 24,
-      deadline to 18,
-      directMention to 10,
-      callbackRequest to 12,
-      timeSensitive to 10
-    ).filter { it.first }.sumOf { it.second }.coerceAtMost(50)
+/** Per-chat rule the user sets on the notification screen. */
+enum class ChatRule(val label: String) {
+  AUTO("Ranked automatically"),
+  ALWAYS_PRIORITY("Always priority"),
+  QUIET("Quiet: held unless it looks important");
 
-  val reasonCodes: List<String>
-    get() = buildList {
-      if (explicitUrgency) add("explicit_urgency")
-      if (deadline) add("deadline")
-      if (directMention) add("direct_mention")
-      if (callbackRequest) add("callback_request")
-      if (timeSensitive) add("time_sensitive")
+  companion object {
+    fun fromWire(value: String?): ChatRule? {
+      val normalized = value?.trim()?.replace('-', '_')?.uppercase(Locale.ROOT) ?: return null
+      return values().firstOrNull { it.name == normalized }
     }
+  }
 }
 
-data class NotificationSignal(
-  val senderTier: SenderTier,
-  val urgency: UrgencySignals,
-  val feedback: NotificationFeedback = NotificationFeedback.NONE
-)
+/** Kind of app the notification came from. Only used as a weak prior. */
+enum class SourceAppCategory(val points: Int, val label: String?) {
+  MESSAGING(0, null),
+  EMAIL(0, null),
+  SOCIAL(-8, "Social media app"),
+  SHOPPING(-10, "Shopping or delivery app"),
+  OTHER(0, null);
 
-data class NotificationScore(
-  val points: Int,
-  val basePoints: Int,
-  val urgencyScore: Int,
-  val reasonCodes: List<String>
-)
+  companion object {
+    private val messaging = listOf(
+      "com.whatsapp", "com.whatsapp.w4b", "org.telegram", "org.thunderdog", "com.google.android.apps.messaging",
+      "com.android.mms", "com.samsung.android.messaging", "com.microsoft.teams", "com.slack", "com.discord",
+      "org.thoughtcrime.securesms", "com.google.android.apps.dynamite", "com.truecaller"
+    )
+    private val email = listOf("com.google.android.gm", "com.microsoft.office.outlook", "com.yahoo.mobile.client.android.mail")
+    private val social = listOf(
+      "com.instagram.android", "com.facebook.katana", "com.facebook.orca", "com.snapchat.android", "com.twitter.android",
+      "com.linkedin.android", "com.reddit.frontpage", "com.pinterest", "com.sharechat", "in.mohalla", "com.google.android.youtube",
+      "com.zhiliaoapp.musically", "app.moj", "com.eterno.shortvideos"
+    )
+    private val shopping = listOf(
+      "com.myntra", "com.flipkart", "in.amazon", "com.amazon.mShop", "com.application.zomato", "in.swiggy", "com.meesho",
+      "com.ril.ajio", "com.nykaa", "com.bigbasket", "com.grofers", "com.zeptoconsumerapp", "com.phonepe", "net.one97.paytm",
+      "com.makemytrip", "com.dreamplug", "com.snapdeal", "com.tatadigital", "com.lenskart"
+    )
 
-class NotificationScorer {
-  fun score(signal: NotificationSignal): NotificationScore {
-    val senderTier = signal.feedback.senderTierOverride() ?: signal.senderTier
-    val base = (senderTier.baseScore + signal.urgency.score).coerceIn(0, 100)
-    val reasons = buildList {
-      add("sender_${senderTier.name.lowercase(Locale.ROOT)}")
-      addAll(signal.urgency.reasonCodes)
-      when (signal.feedback) {
-        NotificationFeedback.NONE -> Unit
-        NotificationFeedback.OPENED -> add("previously_opened")
-        NotificationFeedback.REPLIED -> add("previously_replied")
-        NotificationFeedback.DISMISSED -> add("previously_dismissed")
-        NotificationFeedback.MARKED_IMPORTANT -> add("marked_important")
-        NotificationFeedback.MARKED_NOT_IMPORTANT -> add("marked_not_important")
-        NotificationFeedback.FAMILY,
-        NotificationFeedback.CLOSE,
-        NotificationFeedback.CLASS,
-        NotificationFeedback.WORK -> add("sender_tag_${signal.feedback.name.lowercase(Locale.ROOT)}")
+    fun of(packageName: String?): SourceAppCategory {
+      val pkg = packageName?.lowercase(Locale.ROOT) ?: return OTHER
+      fun matches(list: List<String>) = list.any { pkg == it.lowercase(Locale.ROOT) || pkg.startsWith(it.lowercase(Locale.ROOT) + ".") || pkg.startsWith(it.lowercase(Locale.ROOT)) }
+      return when {
+        matches(messaging) -> MESSAGING
+        matches(email) -> EMAIL
+        matches(social) -> SOCIAL
+        matches(shopping) -> SHOPPING
+        else -> OTHER
       }
     }
-    return NotificationScore(
-      points = (base + signal.feedback.adjustment).coerceIn(0, 100),
-      basePoints = base,
-      urgencyScore = signal.urgency.score,
-      reasonCodes = reasons
-    )
   }
+}
+
+/** What the user's own past responses say about this chat/sender. */
+data class PersonalSignal(
+  val points: Int,
+  /** 0..1, how much response history exists. */
+  val evidence: Double,
+  val reasonCode: String?,
+  val label: String?
+) {
+  companion object {
+    val NONE = PersonalSignal(0, 0.0, null, null)
+  }
+}
+
+data class RankingInput(
+  val understanding: MessageUnderstanding,
+  val senderTier: SenderTier = SenderTier.UNKNOWN,
+  val personal: PersonalSignal = PersonalSignal.NONE,
+  val rule: ChatRule = ChatRule.AUTO,
+  val appCategory: SourceAppCategory = SourceAppCategory.OTHER
+)
+
+/** One line of the "why" shown to the user. Labels are generic and never contain message text. */
+data class ExplanationLine(val code: String, val label: String, val points: Int)
+
+data class ScoreComponents(val sender: Int, val message: Int, val app: Int, val history: Int, val rule: Int)
+
+data class NotificationScore(
+  /** Final 0..100 priority. */
+  val points: Int,
+  /** Score before personal history and chat rules. */
+  val basePoints: Int,
+  /** Message-text contribution (may be negative). */
+  val urgencyScore: Int,
+  val reasonCodes: List<String>,
+  /** 0..1. Below [NotificationScorer.MIN_CONFIDENCE_TO_HOLD] Attune will not hide a notification. */
+  val confidence: Double,
+  val components: ScoreComponents,
+  val explanation: List<ExplanationLine>
+) {
+  val uncertain: Boolean get() = confidence < NotificationScorer.MIN_CONFIDENCE_TO_HOLD
 }
 
 /**
- * Resolves only explicit local sender/conversation tags. Without one, UNKNOWN is intentional:
- * response history can adjust a notification's score, but it cannot honestly identify family,
- * classmates, or work contacts by itself.
+ * score = 50 (neutral) + sender tag + message signals + app prior + personal history, then the
+ * chat rule. Confidence grows with message evidence, response history, explicit tags and rules.
  */
-object LocalSenderTierResolver {
-  fun resolve(
-    history: Iterable<NotificationRecord>,
-    senderKey: String?,
-    conversationKey: String?
-  ): SenderTier {
-    if (senderKey == null && conversationKey == null) return SenderTier.UNKNOWN
+class NotificationScorer {
+  fun score(input: RankingInput): NotificationScore {
+    val understanding = input.understanding
+    val senderPoints = input.senderTier.points
+    val messagePoints = understanding.points
+    // An app prior must never bury a message that clearly matters.
+    val appPoints = if (understanding.hasStrongSignal) 0 else input.appCategory.points
+    val historyPoints = input.personal.points.coerceIn(-MAX_HISTORY, MAX_HISTORY)
+    val base = (NEUTRAL + senderPoints + messagePoints + appPoints).coerceIn(0, 100)
+    val beforeRule = (base + historyPoints).coerceIn(0, 100)
 
-    val conversationMatch = history
-      .filter { conversationKey != null && it.conversationKey == conversationKey }
-      .sortedByDescending { it.postedAtMs }
-      .mapNotNull { it.feedback.senderTierOverride() }
-      .firstOrNull()
-    if (conversationMatch != null) return conversationMatch
+    val afterRule = when (input.rule) {
+      ChatRule.AUTO -> beforeRule
+      ChatRule.ALWAYS_PRIORITY -> maxOf(beforeRule, ALWAYS_PRIORITY_FLOOR)
+      ChatRule.QUIET -> if (understanding.hasStrongSignal) beforeRule else minOf(beforeRule, QUIET_CEILING)
+    }
+    val rulePoints = afterRule - beforeRule
 
-    return history
-      .filter { senderKey != null && it.senderKey == senderKey }
-      .sortedByDescending { it.postedAtMs }
-      .mapNotNull { it.feedback.senderTierOverride() }
-      .firstOrNull()
-      ?: SenderTier.UNKNOWN
-  }
-}
+    val tierKnown = input.senderTier != SenderTier.UNKNOWN
+    val confidence = (
+      BASE_CONFIDENCE +
+        0.5 * understanding.evidence +
+        0.25 * input.personal.evidence +
+        (if (tierKnown) 0.15 else 0.0) +
+        (if (input.rule != ChatRule.AUTO) 0.3 else 0.0)
+      ).coerceIn(0.0, 1.0)
 
-/** Reuses the most recent explicit local response for the same conversation or sender. */
-object LocalNotificationFeedbackResolver {
-  fun resolve(
-    history: Iterable<NotificationRecord>,
-    senderKey: String?,
-    conversationKey: String?
-  ): NotificationFeedback {
-    if (senderKey == null && conversationKey == null) return NotificationFeedback.NONE
-
-    val matching = history
-      .filter { record ->
-        (conversationKey != null && record.conversationKey == conversationKey) ||
-          (senderKey != null && record.senderKey == senderKey)
+    val explanation = buildList {
+      if (tierKnown) add(ExplanationLine("sender_${input.senderTier.name.lowercase(Locale.ROOT)}", input.senderTier.label, senderPoints))
+      understanding.signals.forEach { add(ExplanationLine(it.code, it.label, it.points)) }
+      if (appPoints != 0 && input.appCategory.label != null) {
+        add(ExplanationLine("app_${input.appCategory.name.lowercase(Locale.ROOT)}", input.appCategory.label, appPoints))
       }
-      .sortedByDescending { it.postedAtMs }
+      if (historyPoints != 0 && input.personal.reasonCode != null && input.personal.label != null) {
+        add(ExplanationLine(input.personal.reasonCode, input.personal.label, historyPoints))
+      }
+      when (input.rule) {
+        ChatRule.AUTO -> Unit
+        ChatRule.ALWAYS_PRIORITY -> add(ExplanationLine("rule_always_priority", "You set this chat to always priority", rulePoints))
+        ChatRule.QUIET -> add(
+          if (understanding.hasStrongSignal) {
+            ExplanationLine("rule_quiet_breakthrough", "Quiet chat, but this message looked important", 0)
+          } else {
+            ExplanationLine("rule_quiet", "You set this chat to quiet", rulePoints)
+          }
+        )
+      }
+      if (understanding.signals.isEmpty() && !tierKnown && historyPoints == 0 && input.rule == ChatRule.AUTO) {
+        add(ExplanationLine("no_signal", "Nothing in this message or your history says it matters yet", 0))
+      }
+    }
 
-    return matching
-      .map { it.feedback }
-      .firstOrNull { it != NotificationFeedback.NONE && it.senderTierOverride() == null }
-      ?: NotificationFeedback.NONE
-  }
-}
+    val reasonCodes = buildList {
+      add("sender_${input.senderTier.name.lowercase(Locale.ROOT)}")
+      explanation.map { it.code }.filterNot { it.startsWith("sender_") }.forEach(::add)
+    }.distinct()
 
-object UrgencyDetector {
-  private val explicitPattern = Regex("\\b(urgent|asap|immediately|emergency|jaldi|abhi|zaroori)\\b")
-  private val deadlinePattern = Regex("\\b(deadline|due|submit|submission|assignment|exam|test|by \\d{1,2}([:/]\\d{1,2})?)\\b")
-  private val callbackPattern = Regex("\\b(call me|phone me|ring me|callback|call back|baat karo)\\b")
-  private val timePattern = Regex("\\b(today|tonight|tomorrow|aaj|kal|now|ab|\\d{1,2}(:\\d{2})?\\s?(am|pm)?)\\b")
-
-  /** Text is inspected only for the duration of this call and is never returned or persisted. */
-  fun detect(text: CharSequence?): UrgencySignals {
-    val normalized = text?.toString()?.lowercase(Locale.ROOT)?.replace(Regex("\\s+"), " ") ?: return UrgencySignals()
-    return UrgencySignals(
-      explicitUrgency = explicitPattern.containsMatchIn(normalized),
-      deadline = deadlinePattern.containsMatchIn(normalized),
-      directMention = normalized.contains("@"),
-      callbackRequest = callbackPattern.containsMatchIn(normalized),
-      timeSensitive = timePattern.containsMatchIn(normalized)
+    return NotificationScore(
+      points = afterRule,
+      basePoints = base,
+      urgencyScore = messagePoints,
+      reasonCodes = reasonCodes,
+      confidence = confidence,
+      components = ScoreComponents(senderPoints, messagePoints, appPoints, historyPoints, rulePoints),
+      explanation = explanation
     )
+  }
+
+  companion object {
+    const val NEUTRAL = 50
+    const val MAX_HISTORY = 20
+    const val ALWAYS_PRIORITY_FLOOR = 90
+    const val QUIET_CEILING = 20
+    const val BASE_CONFIDENCE = 0.15
+    const val MIN_CONFIDENCE_TO_HOLD = 0.4
   }
 }
