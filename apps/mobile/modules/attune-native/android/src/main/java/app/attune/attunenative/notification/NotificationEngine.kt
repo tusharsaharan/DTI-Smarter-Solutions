@@ -52,6 +52,15 @@ class NotificationEngine private constructor(private val context: Context) {
 
   private val legacyDigestFile = context.filesDir.resolve(LEGACY_DIGEST_FILE)
 
+  /**
+   * Loads the on-device meaning model ahead of the first notification. Without this the model
+   * only loaded lazily, so the status stayed "Reduced" until a message happened to need it.
+   * Must run on the worker thread (the model is worker-confined).
+   */
+  fun prepareSemanticModel(): Boolean = semanticModel.prepare().also {
+    AttuneEventHub.publish("onNativeStatusChanged", mapOf("notificationSemantics" to NotificationSemanticRuntime.toMap()))
+  }
+
   // ── Sense ────────────────────────────────────────────────────────────────────
 
   fun onPosted(sbn: StatusBarNotification, source: SourceController, allowAlert: Boolean = true, isCurrent: () -> Boolean = { true }) {

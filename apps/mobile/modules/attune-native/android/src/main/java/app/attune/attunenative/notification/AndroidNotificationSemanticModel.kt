@@ -89,20 +89,23 @@ class AndroidNotificationSemanticModel(private val context: Context) : AutoClose
       NotificationSemanticRuntime.state = "ready"
       NotificationSemanticRuntime.error = null
       true
-    } catch (_: Exception) {
+    } catch (error: Exception) {
       closeResources()
       NotificationSemanticRuntime.state = "unavailable"
       NotificationSemanticRuntime.error = "offline_model_unavailable"
+      logLoadFailure(error)
       false
-    } catch (_: OutOfMemoryError) {
+    } catch (error: OutOfMemoryError) {
       closeResources()
       NotificationSemanticRuntime.state = "unavailable"
       NotificationSemanticRuntime.error = "offline_model_memory_limit"
+      logLoadFailure(error)
       false
-    } catch (_: LinkageError) {
+    } catch (error: LinkageError) {
       closeResources()
       NotificationSemanticRuntime.state = "unavailable"
       NotificationSemanticRuntime.error = "offline_runtime_unavailable_for_device"
+      logLoadFailure(error)
       false
     }
   }
@@ -155,6 +158,11 @@ class AndroidNotificationSemanticModel(private val context: Context) : AutoClose
     require(digest == files.getJSONObject(name).getString("sha256"))
     return text
   }
+  /** Diagnostic only: the failure type and runtime message, never notification text. */
+  private fun logLoadFailure(error: Throwable) {
+    android.util.Log.w("AttuneSemantics", "Meaning model failed to load: ${error.javaClass.simpleName}: ${error.message}")
+  }
+
   private fun closeResources() {
     runCatching { session?.close() }
     runCatching { options?.close() }

@@ -27,7 +27,10 @@ class AttuneNotificationListenerService : NotificationListenerService() {
     AttuneNotificationChannels.ensure(this)
     AttuneEventHub.publish("onNativeStatusChanged", mapOf("notificationListenerConnected" to true))
     val active = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
-    NotificationEngine.post { engine.reconcile(active) { connection === token } }
+    NotificationEngine.post {
+      engine.prepareSemanticModel()
+      engine.reconcile(active) { connection === token }
+    }
   }
 
   override fun onListenerDisconnected() {

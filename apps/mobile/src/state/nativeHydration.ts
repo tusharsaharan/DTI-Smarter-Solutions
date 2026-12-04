@@ -158,7 +158,11 @@ export function deriveFeatureStatuses(
                 ? 'Priority channel is blocked in settings'
                 : asMap(snapshot.notificationSemantics).state === 'ready'
               ? 'On-device meaning and context ranking active'
-              : 'Context rules active · semantic model loading or unavailable',
+              : asMap(snapshot.notificationSemantics).state === 'unavailable'
+                ? `Context rules active · meaning model failed to load (${String(asMap(snapshot.notificationSemantics).error ?? 'unknown').replaceAll('_', ' ')})`
+                : asMap(snapshot.notificationSemantics).state === 'loading'
+                  ? 'Context rules active · meaning model loading'
+                  : 'Context rules active · meaning model not loaded yet',
       missing: !notifyAccessReady
         ? ['notificationAccess']
         : permissions.postNotifications === 'denied'
