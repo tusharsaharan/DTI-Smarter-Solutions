@@ -190,6 +190,8 @@ export function deriveFeatureStatuses(
     volume: {
       key: 'volume',
       enabled: enabled.volume,
+      // There is no place/activity estimate wired up yet, so a denied microphone is honestly off,
+      // never a reduced mode that pretends to sense something.
       mode: nativeMode(enabled.volume, micReady && ambientRunning, false),
       headline: !micReady
         ? 'Microphone access is required for live sensing'
@@ -473,7 +475,26 @@ export function startNativeHydration(): () => void {
   subscriptions.push(native.addListener('onAmbientSample', (event) => {
     const sample = mapAmbientSample(event);
     if (!sample) return;
-    setState((state) => ({ volume: appendVolumeSample(state.volume, sample) }));
+    setState((state) => {
+      const volume = appendVolumeSample(state.volume, sample);
+      if (!state.features.volume.enabled) return { volume };
+      // A live sample is proof the microphone path is working, so reflect it without waiting for
+      // the next whole-app snapshot. A future context-only estimate must use a distinct source.
+      const measured = !sample.source || sample.source.startsWith('microphone');
+      const mode: FeatureMode = measured ? 'full' : 'reduced';
+      return {
+        volume,
+        features: {
+          ...state.features,
+          volume: {
+            ...state.features.volume,
+            mode,
+            headline: measured ? 'Measuring room loudness on-device' : 'Estimating from context, not live audio',
+            missing: [],
+          },
+        },
+      };
+    });
   }));
   subscriptions.push(native.addListener('onNativeStatusChanged', () => {
     void refresh();
