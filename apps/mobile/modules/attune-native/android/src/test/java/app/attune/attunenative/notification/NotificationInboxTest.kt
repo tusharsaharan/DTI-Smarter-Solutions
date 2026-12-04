@@ -272,9 +272,34 @@ class NotificationInboxTest {
     val long = (1..6).map { ParsedNotificationMessage("m$it", "A", "a", 1_000L + it) }
     assertTrue(StaleDetector.readElsewhere(held, long).isEmpty())
   }
+
+  @Test
+  fun failedDecryptionCannotEraseLearnedPreferences() {
+    val file = File(dir, "people.bin")
+    val healthy = PersonalizationStore(encryptedFile(file))
+    val original = healthy.update { state ->
+      val known = PersonalizationModel.touchProfile(state, "known", "sender", "com.whatsapp", null, "Known", now)
+      PersonalizationModel.setTier(known, "known", SenderTier.FAMILY)
+    }
+    assertEquals(SenderTier.FAMILY, original.profiles.getValue("known").tier)
+    val unreadable = object : PayloadCipher by cipher {
+      override fun decrypt(data: ByteArray): ByteArray = error("keystore unavailable")
+    }
+    PersonalizationStore(encryptedFile(file, unreadable)).update {
+      PersonalizationModel.touchProfile(it, "different", "sender", "com.whatsapp", null, "Different", now)
+    }
+    assertEquals(original, healthy.read())
+  }
+
 }
 
 class PersonalizationTest {
+  private fun encryptedFile(file: File, cipher: PayloadCipher) =
+    EncryptedJsonFile(file, cipher) { temporary, destination ->
+      Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+      true
+    }
+
   private val now = 10_000_000_000L
 
   private fun record(state: PersonalizationState, id: String, kind: FeedbackKind, at: Long = now) =
@@ -382,24 +407,6 @@ class PersonalizationTest {
     } finally {
       dir.deleteRecursively()
     }
-  }
-
-  @Test
-  fun failedDecryptionCannotEraseLearnedPreferences() {
-    val file = File(dir, "people.bin")
-    val healthy = PersonalizationStore(encryptedFile(file))
-    val original = healthy.update { state ->
-      val known = PersonalizationModel.touchProfile(state, "known", "sender", "com.whatsapp", null, "Known", now)
-      PersonalizationModel.setTier(known, "known", SenderTier.FAMILY)
-    }
-    assertEquals(SenderTier.FAMILY, original.profiles.getValue("known").tier)
-    val unreadable = object : PayloadCipher by cipher {
-      override fun decrypt(data: ByteArray): ByteArray = error("keystore unavailable")
-    }
-    PersonalizationStore(encryptedFile(file, unreadable)).update {
-      PersonalizationModel.touchProfile(it, "different", "sender", "com.whatsapp", null, "Different", now)
-    }
-    assertEquals(original, healthy.read())
   }
 
   @Test
