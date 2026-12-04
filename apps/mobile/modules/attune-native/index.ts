@@ -109,6 +109,20 @@ export type AmbientSampleEvent = {
 
 export type NativeHistoryRecord = Record<string, unknown>;
 
+/** Saved Ambient Volume profile, mirrored from the JS store into the native config store. */
+export type NativeVolumeProfile = {
+  id: string;
+  name: string;
+  targetVolumeFraction: number;
+  enabled: boolean;
+  weekdays: number[];
+  startMinute: number;
+  endMinute: number;
+  priority: number;
+};
+
+export type NativeVolumeProfileSync = { ok: boolean; count: number; error?: string | null };
+
 export type GazeCalibrationStatus = {
   state: 'idle' | 'ready' | 'collecting' | 'finalizing' | 'review' | 'failed' | 'complete';
   step: string;
@@ -175,6 +189,9 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   getAmbientConfig(): Promise<Record<string, unknown>>;
   setAmbientConfig(minVolumeFraction: number, maxVolumeFraction: number, leaveHeadphonesAlone: boolean): Promise<boolean>;
   clearAmbientConfig(): Promise<boolean>;
+  /** Persists the canonical profile list for the native resolver/scheduler. Configuration only. */
+  syncVolumeProfiles(raw: string): Promise<NativeVolumeProfileSync>;
+  getVolumeProfiles(): Promise<NativeVolumeProfile[]>;
   getHistory(kind?: string, limit?: number): Promise<Record<string, unknown>>;
   clearAmbientHistory(): Promise<boolean>;
   clearHistory(kind?: string): Promise<boolean>;

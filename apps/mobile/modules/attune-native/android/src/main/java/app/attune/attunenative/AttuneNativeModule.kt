@@ -19,6 +19,8 @@ import app.attune.attunenative.attention.AttentionSensorRuntime
 import app.attune.attunenative.ambient.AmbientRuntime
 import app.attune.attunenative.ambient.AmbientUserSettings
 import app.attune.attunenative.ambient.AmbientUserSettingsStore
+import app.attune.attunenative.ambient.VolumeProfileStore
+import app.attune.attunenative.ambient.syncVolumeProfiles
 import app.attune.attunenative.context.AndroidContextSnapshotProvider
 import app.attune.attunenative.context.InterruptibilityClassifier
 import app.attune.attunenative.dnd.AndroidDndPolicyController
@@ -177,6 +179,16 @@ class AttuneNativeModule : Module() {
 
     AsyncFunction("clearAmbientConfig") {
       AmbientUserSettingsStore(requireContext()).clear()
+    }
+
+    // Configuration only: persists the profile list for the native resolver/scheduler.
+    // Never changes the ringer. Malformed payloads leave the stored list untouched.
+    AsyncFunction("getVolumeProfiles") {
+      VolumeProfileStore(requireContext()).read().map { it.toMap() }
+    }
+
+    AsyncFunction("syncVolumeProfiles") { raw: String ->
+      syncVolumeProfiles(raw, VolumeProfileStore(requireContext())).toMap()
     }
 
     AsyncFunction("getHistory") { kind: String?, limit: Int? ->

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { hydrate } from './persist';
 import { useAttune } from './store';
 import { startNativeHydration } from './nativeHydration';
+import { startVolumeProfileSync } from './volumeProfileSync';
 
 /** Loads persisted settings once; returns true when ready. */
 export function useHydrate(): boolean {
@@ -13,7 +14,12 @@ export function useHydrate(): boolean {
 
   useEffect(() => {
     if (!hydrated) return;
-    return startNativeHydration();
+    const stopNative = startNativeHydration();
+    const stopProfileSync = startVolumeProfileSync();
+    return () => {
+      stopNative();
+      stopProfileSync();
+    };
   }, [hydrated]);
 
   return hydrated;
