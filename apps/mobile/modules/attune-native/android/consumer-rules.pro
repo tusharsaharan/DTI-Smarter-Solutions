@@ -32,3 +32,15 @@
 # MediaPipe's Flogger 0.6 backend discovers logger callers from the Java stack and
 # loads its platform reflectively. R8 inlining breaks Graph's static initializer.
 -keep class com.google.common.flogger.** { *; }
+# Encrypted Priority Inbox and learned chat preferences use stable Gson field names.
+-keep class app.attune.attunenative.notification.InboxEntry { <fields>; }
+-keep class app.attune.attunenative.notification.InboxState { *; }
+-keep class app.attune.attunenative.notification.InboxVerdict { *; }
+-keep class app.attune.attunenative.notification.PersonalizationState { <fields>; }
+-keep class app.attune.attunenative.notification.ChatProfile { <fields>; }
+-keep class app.attune.attunenative.notification.FeedbackEvent { <fields>; }
+-keep class app.attune.attunenative.notification.FeedbackKind { *; }
+-keep class app.attune.attunenative.notification.ChatRule { *; }
+-keep class app.attune.attunenative.notification.SenderTier { *; }
+-keep class app.attune.attunenative.notification.ExplanationLine { <fields>; }
+-keep class app.attune.attunenative.notification.ScoreComponents { <fields>; }

@@ -260,13 +260,16 @@ class NotificationRankingTest {
   }
 
   @Test
-  fun digestUpsertKeepsNotificationUpdatesDeduplicated() {
-    val store = InMemoryNotificationDigestStore()
-    store.upsert(NotificationDigestEntry("digest-id", "com.chat", 1L, "Chat", "first", 20, emptyList()))
-    store.upsert(NotificationDigestEntry("digest-id", "com.chat", 2L, "Chat", "updated", 18, emptyList()))
+  fun guardedRankingNeverPromotesPastKeywordOrQuietsCurrentVivaChange() {
+    val scorer = NotificationScorer()
+    fun ranked(text: String, rule: ChatRule): NotificationScore {
+      val meaning = CollegeNotificationContext.refine(text, NotificationMeaningAnalyzer.analyze(text))
+      return scorer.scoreGuarded(meaning, text, SenderTier.UNKNOWN, PersonalSignal.NONE, rule,
+        SourceAppCategory.OTHER, NotificationContextSignal(calendarBusy = true))
+    }
 
-    assertEquals(1, store.all().size)
-    assertEquals("updated", store.all().single().text)
+    assertTrue(ranked("Yesterday's exam finished at 3pm", ChatRule.AUTO).points < NotificationAdaptationPolicy.HIGH_SCORE_THRESHOLD)
+    assertTrue(ranked("Tomorrow's viva moved to Room 205 at 2pm", ChatRule.QUIET).points >= 65)
   }
 
   @Test

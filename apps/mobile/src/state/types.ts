@@ -51,21 +51,81 @@ export interface ContextSnapshot {
 
 // ── 1 · Priority Inbox ────────────────────────────────────────────────────────
 export type SenderTier = 'family' | 'close' | 'class' | 'work' | 'unknown';
+export type ChatRule = 'auto' | 'always_priority' | 'quiet';
+export type InboxState = 'active' | 'opened' | 'replied' | 'dismissed' | 'read_elsewhere';
+
+/** One line of "why": a generic label (never message text) and the points it added or removed. */
+export interface ExplanationLine {
+  code: string;
+  label: string;
+  points: number;
+}
+
+export interface ScoreComponents {
+  sender: number;
+  message: number;
+  app: number;
+  history: number;
+  rule: number;
+}
 
 export interface RankedNotification {
+  /** Inbox entry id for held/priority messages; the record id for notifications left in place. */
   id: string;
+  /** The source notification (one per chat) this message belongs to. */
+  notificationId: string;
   app: string;
   appPackage: string;
   sender: string;
   conversation: string | null;
-  text: string;
+  isGroup: boolean;
+  /** Null when the text was deliberately not kept (left in the shade, after an app restart). */
+  text: string | null;
   postedAt: number;
   score: number; // 0..1
   tier: SenderTier;
-  urgency: number; // 0..1 from NLP
+  urgency: number; // 0..1 from the message signals
   verdict: 'priority' | 'digest' | 'original';
+  state: InboxState;
   reasons: string[];
   meaning?: { intent: string; source: string; confidence: number };
+  explanation: ExplanationLine[];
+  confidence: number; // 0..1
+  uncertain: boolean;
+  components: ScoreComponents | null;
+  conversationKey: string | null;
+  senderKey: string | null;
+  canReply: boolean;
+  canOpenOriginal: boolean;
+  canMarkRead: boolean;
+  adaptationReason: string | null;
+}
+
+/** A chat or person Attune has seen, with the user's explicit tag/rule and what it learned. */
+export interface NotifyPerson {
+  key: string;
+  kind: 'conversation' | 'sender';
+  name: string;
+  app: string | null;
+  tier: SenderTier;
+  rule: ChatRule;
+  learnedPoints: number;
+  responses: number;
+  lastSeenAt: number;
+}
+
+export interface NotifyHealth {
+  accessGranted: boolean;
+  listenerConnected: boolean;
+  postPermission: boolean;
+  appNotificationsEnabled: boolean;
+  priorityChannelEnabled: boolean;
+  digestChannelEnabled: boolean;
+  adaptationEnabled: boolean;
+  batteryExempt: boolean;
+  lastConnectedAt: number | null;
+  lastEventAt: number | null;
+  issues: string[];
 }
 
 // ── 2 · Keyboard ──────────────────────────────────────────────────────────────

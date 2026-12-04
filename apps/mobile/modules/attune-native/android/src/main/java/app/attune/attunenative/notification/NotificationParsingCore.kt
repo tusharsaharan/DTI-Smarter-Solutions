@@ -71,7 +71,8 @@ data class ParsedNotification(
   val chatName: String?
     get() = conversationTitle?.takeIf { it.isNotBlank() }
       ?: latestFromOthers?.senderName?.takeIf { it.isNotBlank() }
-      ?: title.takeIf { it.isNotBlank() }}
+      ?: title.takeIf { it.isNotBlank() }
+}
 
 object NotificationParser {
   private val legacySenderPrefix = Regex("^([^:\n]{1,40}):\\s+(.+)$", RegexOption.DOT_MATCHES_ALL)
@@ -80,7 +81,6 @@ object NotificationParser {
   private const val MAX_CONTEXT_CHARS = 2_048
   private const val MAX_CONTEXT_AGE_MS = 15L * 60 * 1_000
   private const val MAX_FUTURE_SKEW_MS = 5L * 60 * 1_000
-
 
   fun parseSnapshot(
     snapshot: NotificationExtrasSnapshot,
@@ -243,9 +243,4 @@ object ContentSignature {
     }
     return stableNotificationId(material.joinToString("\u001f"))
   }
-}
-
-internal fun stableNotificationId(notificationKey: String): String {
-  val digest = MessageDigest.getInstance("SHA-256").digest(notificationKey.toByteArray(StandardCharsets.UTF_8))
-  return digest.joinToString("") { byte -> "%02x".format(byte) }
 }

@@ -166,6 +166,53 @@ class NotificationScorer {
     )
   }
 
+  /** Message cues can explain a confirmed intent, but cannot turn keywords into urgency. */
+  fun scoreGuarded(
+    meaning: NotificationMeaningEvidence, text: String, tier: SenderTier, personal: PersonalSignal,
+    rule: ChatRule, app: SourceAppCategory, context: NotificationContextSignal
+  ): NotificationScore {
+    val confirmed = meaning.intent.takeUnless { meaning.abstain }
+    val strong = confirmed == NotificationIntent.SAFETY_CRITICAL ||
+      confirmed == NotificationIntent.TIME_SENSITIVE ||
+      (confirmed == NotificationIntent.ACTION_REQUIRED && (meaning.urgency.deadline || meaning.urgency.timeSensitive))
+    val floor = when {
+      confirmed == NotificationIntent.SAFETY_CRITICAL -> 90
+      strong -> 65
+      confirmed == NotificationIntent.ACTION_REQUIRED -> 42
+      else -> 0
+    }
+    val understood = if (confirmed == null || text.length > 4_096) MessageUnderstanding.EMPTY else {
+      val cues = MessageAnalyzer.analyze(text).signals
+      MessageUnderstanding.fromCodes(cues.filter {
+        when {
+          strong -> it.isPositive
+          confirmed == NotificationIntent.ACTION_REQUIRED -> it == MessageSignal.CALLBACK_REQUEST || it == MessageSignal.DIRECT_QUESTION
+          else -> !it.isPositive
+        }
+      }.map { it.code })
+    }
+    val adjustment = when {
+      strong -> 0
+      context.suppressing -> -10
+      (context.interruptibilityScore ?: 0) >= 75 -> 4
+      else -> 0
+    }
+    val input = RankingInput(understood, tier, personal, if (strong && rule == ChatRule.QUIET) ChatRule.AUTO else rule, app)
+    val score = score(input)
+    return score.copy(confidence = if (confirmed == null) 0.0 else maxOf(score.confidence, meaning.confidence.toDouble()))
+      .withGuardedFloor(floor, adjustment, meaning.reasonCodes)
+  }
+
+  internal fun NotificationScore.withGuardedFloor(floor: Int, adjustment: Int, reasons: List<String>): NotificationScore {
+    val adjusted = (points + adjustment).coerceIn(0, 100)
+    val result = maxOf(floor, adjusted)
+    val guard = if (floor > 0) listOf(ExplanationLine("semantic_floor_$floor", "Current message meaning", result - adjusted)) else emptyList()
+    val context = if (adjusted != points) listOf(ExplanationLine("live_context", "Current interruption context", adjusted - points)) else emptyList()
+    return copy(points = result, basePoints = maxOf(floor, (basePoints + adjustment).coerceIn(0, 100)),
+      reasonCodes = (reasonCodes + reasons + (guard + context).map { it.code }).distinct(),
+      explanation = explanation + guard + context)
+  }
+
   fun score(input: RankingInput): NotificationScore {
     val understanding = input.understanding
     val senderPoints = input.senderTier.points

@@ -2,16 +2,55 @@ import { NativeModule, requireNativeModule } from 'expo-modules-core';
 
 export type AttuneNativeStatus = Record<string, unknown>;
 
+export type NativeExplanationLine = { code: string; label: string; points: number };
+
+export type NativeScoreComponents = { sender: number; message: number; app: number; history: number; rule: number };
+
+/** One message Attune took out of the shade (priority or held). Persisted encrypted on the phone. */
+export type NativeInboxEntry = {
+  id: string;
+  notificationId: string;
+  packageName: string;
+  appLabel?: string | null;
+  postedAtMs: number;
+  messageAtMs?: number | null;
+  chatName?: string | null;
+  sender?: string | null;
+  isGroup?: boolean;
+  text: string;
+  verdict: 'PRIORITY' | 'HELD' | string;
+  state: 'ACTIVE' | 'OPENED' | 'REPLIED' | 'DISMISSED' | 'READ_ELSEWHERE' | string;
+  score: number;
+  confidence: number;
+  uncertain?: boolean;
+  reasonCodes: string[];
+  explanation?: NativeExplanationLine[];
+  components?: NativeScoreComponents | null;
+  senderKey?: string | null;
+  conversationKey?: string | null;
+  updatedAtMs?: number;
+  canReply?: boolean;
+  canOpenOriginal?: boolean;
+  canMarkRead?: boolean;
+};
+
+/** Derived record of a source notification (one per chat). Text is present only on live events. */
 export type NotificationRankedEvent = {
   id: string;
   packageName: string;
+  appLabel?: string | null;
   postedAtMs: number;
   score: number;
   baseScore: number;
   senderTier: string;
   urgencyScore: number;
+  confidence?: number;
+  uncertain?: boolean;
   reasonCodes: string[];
-  feedback: string;
+  explanation?: NativeExplanationLine[];
+  feedback?: string | null;
+  senderKey?: string | null;
+  conversationKey?: string | null;
   sender?: string | null;
   conversation?: string | null;
   text?: string | null;
@@ -21,6 +60,37 @@ export type NotificationRankedEvent = {
   semanticIntent?: string;
   semanticSource?: string;
   semanticConfidence?: number;
+  latestEntryId?: string | null;
+  sourceRemoved?: boolean;
+  entry?: NativeInboxEntry | null;
+};
+
+export type NativePerson = {
+  key: string;
+  kind: 'conversation' | 'sender' | string;
+  name?: string | null;
+  packageName?: string | null;
+  appLabel?: string | null;
+  tier: string;
+  rule: string;
+  learnedPoints: number;
+  responses: number;
+  lastSeenAtMs: number;
+};
+
+export type NativeNotificationHealth = {
+  accessGranted: boolean;
+  listenerConnected: boolean;
+  postPermission: boolean;
+  appNotificationsEnabled: boolean;
+  priorityChannelEnabled: boolean;
+  digestChannelEnabled: boolean;
+  adaptationEnabled: boolean;
+  batteryExempt: boolean;
+  lastConnectedAtMs?: number | null;
+  lastDisconnectedAtMs?: number | null;
+  lastEventAtMs?: number | null;
+  issues: string[];
 };
 
 export type AmbientSampleEvent = {
@@ -68,6 +138,7 @@ export type AttentionSampleEvent = {
 
 type AttuneNativeEvents = {
   onNotificationRanked(event: NotificationRankedEvent): void;
+  onInboxChanged(event: { atMs: number }): void;
   onAmbientSample(event: AmbientSampleEvent): void;
   onAttentionFrame(event: AttentionSampleEvent): void;
   onNativeStatusChanged(event: AttuneNativeStatus): void;
@@ -82,7 +153,22 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   clearNotificationRecords(): Promise<boolean>;
   deleteNotificationRecord(id: string): Promise<boolean>;
   setNotificationAdaptationEnabled(enabled: boolean): Promise<boolean>;
-  submitNotificationFeedback(id: string, feedback: string): Promise<boolean>;
+  /** Returns the re-scored inbox entry or record, or null if the id is unknown. */
+  submitNotificationFeedback(
+    id: string,
+    feedback: 'MARKED_IMPORTANT' | 'MARKED_NOT_IMPORTANT' | 'OPENED' | 'REPLIED' | 'DISMISSED',
+  ): Promise<NativeInboxEntry | NotificationRankedEvent | null>;
+  getInbox(limit?: number): Promise<NativeInboxEntry[]>;
+  /** 'opened_original' | 'opened_app' | 'unavailable' */
+  openNotification(id: string): Promise<string>;
+  /** 'sent' | 'unavailable' | 'failed' | 'empty' */
+  replyToNotification(id: string, text: string): Promise<string>;
+  markNotificationRead(id: string): Promise<boolean>;
+  getPeople(): Promise<NativePerson[]>;
+  setConversationTier(key: string, tier: string): Promise<NativePerson | null>;
+  setConversationRule(key: string, rule: string): Promise<NativePerson | null>;
+  clearNotificationLearning(): Promise<boolean>;
+  getNotificationHealth(): Promise<NativeNotificationHealth>;
   clearKeyboardLearning(): Promise<boolean>;
   getKeyboardSuggestions(prefix: string, limit?: number): Promise<Array<{ token: string; count: number }>>;
   getAmbientHistory(limit?: number): Promise<NativeHistoryRecord[]>;

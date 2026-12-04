@@ -211,32 +211,29 @@ object PersonalizationModel {
 /** Encrypted on-disk [PersonalizationState]. */
 class PersonalizationStore(private val storage: EncryptedJsonFile) {
   private val gson = Gson()
-  private val lock = Any()
+  private val lock = storage.lock
 
-  fun read(): PersonalizationState = synchronized(lock) { load() }
+  fun read(): PersonalizationState = synchronized(lock) { load() ?: PersonalizationState() }
 
   fun update(transform: (PersonalizationState) -> PersonalizationState): PersonalizationState = synchronized(lock) {
-    val next = transform(load())
-    storage.write(gson.toJson(Envelope(1, next.profiles.values.toList(), next.events.values.toList())))
-    next
+    val previous = load() ?: return@synchronized PersonalizationState()
+    val next = transform(previous)
+    val stored = storage.write(gson.toJson(Envelope(1, next.profiles.values.toList(), next.events.values.toList())))
+    if (stored) next else previous
   }
 
   fun clear(): Boolean = synchronized(lock) { storage.delete() }
 
-  private fun load(): PersonalizationState {
-    val raw = storage.read() ?: return PersonalizationState()
-    return runCatching {
-      val envelope = gson.fromJson(JsonParser.parseString(raw), Envelope::class.java)
-      @Suppress("SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
-      PersonalizationState(
-        profiles = envelope.profiles.orEmpty().filter { it != null && it.key != null && it.kind != null }.associateBy { it.key },
-        events = envelope.events.orEmpty().filter { it != null && it.entryId != null }.associateBy { it.entryId }
-      )
-    }.getOrElse {
-      storage.delete()
-      PersonalizationState()
-    }
-  }
+  private fun load(): PersonalizationState? = runCatching {
+    val raw = storage.read() ?: return@runCatching PersonalizationState()
+    val envelope = gson.fromJson(JsonParser.parseString(raw), Envelope::class.java)
+    require(envelope.version == 1)
+    @Suppress("SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
+    PersonalizationState(
+      profiles = envelope.profiles.orEmpty().filter { it != null && it.key != null && it.kind != null }.associateBy { it.key },
+      events = envelope.events.orEmpty().filter { it != null && it.entryId != null }.associateBy { it.entryId }
+    )
+  }.getOrNull()
 
   private data class Envelope(val version: Int, val profiles: List<ChatProfile>?, val events: List<FeedbackEvent>?)
 }

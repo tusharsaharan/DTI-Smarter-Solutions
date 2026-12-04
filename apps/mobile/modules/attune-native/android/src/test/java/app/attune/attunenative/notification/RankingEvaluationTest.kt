@@ -57,18 +57,18 @@ class RankingEvaluationTest {
     Case("Hi all, exam postponed to next week", Label.MUST_ALERT),
 
     // ── Must not alert ──
-    Case("😂😂 this meme is literally us", Label.MUST_NOT_ALERT),
+    Case("\ud83d\ude02\ud83d\ude02 this meme is literally us", Label.MUST_NOT_ALERT),
     Case("karan.03 and 4 others liked your reel", Label.MUST_NOT_ALERT, packageName = "com.instagram.android"),
-    Case("FLAT 60% OFF ends tonight 🔥", Label.MUST_NOT_ALERT, packageName = "com.myntra.android"),
-    Case("Good morning everyone 🌸", Label.MUST_NOT_ALERT),
+    Case("FLAT 60% OFF ends tonight \ud83d\udd25", Label.MUST_NOT_ALERT, packageName = "com.myntra.android"),
+    Case("Good morning everyone \ud83c\udf38", Label.MUST_NOT_ALERT),
     Case("hahaha", Label.MUST_NOT_ALERT),
     Case("Sticker", Label.MUST_NOT_ALERT),
     Case("Hungry? Get 50% off on your first order, use code TASTY", Label.MUST_NOT_ALERT, packageName = "in.swiggy.android"),
-    Case("Happy birthday bhai 🎉🎉", Label.MUST_NOT_ALERT),
+    Case("Happy birthday bhai \ud83c\udf89\ud83c\udf89", Label.MUST_NOT_ALERT),
     Case("rahul_22 started following you", Label.MUST_NOT_ALERT, packageName = "com.instagram.android"),
     Case("Big sale is live! Shop now", Label.MUST_NOT_ALERT, packageName = "com.flipkart.android"),
     Case("lol same", Label.MUST_NOT_ALERT),
-    Case("👍", Label.MUST_NOT_ALERT),
+    Case("\ud83d\udc4d", Label.MUST_NOT_ALERT),
     Case("New post from IIT memes", Label.MUST_NOT_ALERT, packageName = "com.facebook.katana"),
     Case("gn all", Label.MUST_NOT_ALERT),
     Case("Price drop on items in your cart", Label.MUST_NOT_ALERT, packageName = "in.amazon.mShop.android.shopping"),
@@ -84,7 +84,7 @@ class RankingEvaluationTest {
     Case("bhai sun", Label.AMBIGUOUS),
     Case("I'll be there in 10", Label.AMBIGUOUS),
     Case("Did anyone understand today's lecture?", Label.AMBIGUOUS),
-    Case("🎤 Voice message (0:12)", Label.AMBIGUOUS)
+    Case("\ud83c\udfa4 Voice message (0:12)", Label.AMBIGUOUS)
   )
 
   private val scorer = NotificationScorer()

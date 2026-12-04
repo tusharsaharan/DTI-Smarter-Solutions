@@ -3,12 +3,15 @@ package app.attune.attunenative.history
 import app.attune.attunenative.attention.AttentionClassification
 import app.attune.attunenative.context.InterruptibilityDecision
 import app.attune.attunenative.dnd.DndResult
-import app.attune.attunenative.notification.NotificationAdaptationAction
+import app.attune.attunenative.notification.ExplanationLine
 import app.attune.attunenative.notification.NotificationFeedback
+import app.attune.attunenative.notification.NotificationAdaptationAction
 import app.attune.attunenative.notification.NotificationRecord
+import app.attune.attunenative.notification.NotificationScorer
 import app.attune.attunenative.notification.SenderTier
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
@@ -625,7 +628,24 @@ private class NotificationRecordJsonAdapter : JsonSerializer<NotificationRecord>
     addProperty("semanticSource", source.semanticSource)
     addProperty("semanticConfidence", source.semanticConfidence)
     source.feedbackAtMs?.let { addProperty("feedbackAtMs", it) }
+    addProperty("confidence", source.confidence)
+    addProperty("signature", source.signature)
+    source.lastMessageAtMs?.let { addProperty("lastMessageAtMs", it) }
+    addProperty("latestEntryId", source.latestEntryId)
+    addProperty("appLabel", source.appLabel)
+    addProperty("sourceRemoved", source.sourceRemoved)
     add("reasonCodes", context.serialize(source.reasonCodes))
+    // Explanation labels are generic ("Exam, test or viva"), never message text.
+    add("explanation", JsonArray().apply {
+      source.explanation.forEach { line ->
+        add(JsonObject().apply {
+          addProperty("code", line.code)
+          addProperty("label", line.label)
+          addProperty("points", line.points)
+        })
+      }
+    })
+    // sender, conversation and text are intentionally never serialized.
   }
 
   override fun deserialize(
@@ -641,13 +661,12 @@ private class NotificationRecordJsonAdapter : JsonSerializer<NotificationRecord>
       postedAtMs = source.get("postedAtMs").asLong,
       senderTier = enumOrDefault(source.get("senderTier")?.asString, SenderTier.UNKNOWN),
       urgencyScore = source.get("urgencyScore")?.asInt ?: 0,
-      baseScore = source.get("baseScore")?.asInt ?: SenderTier.UNKNOWN.baseScore,
+      baseScore = source.get("baseScore")?.asInt ?: NotificationScorer.NEUTRAL,
       score = source.get("score")?.asInt ?: 0,
       reasonCodes = source.get("reasonCodes")?.let { context.deserialize<List<String>>(it, reasonCodesType) }.orEmpty(),
-      feedback = NotificationFeedback.fromWire(source.get("feedback")?.asString.orEmpty())
-        ?: NotificationFeedback.NONE,
-      senderKey = source.get("senderKey")?.asString?.takeIf { it.isNotBlank() },
-      conversationKey = source.get("conversationKey")?.asString?.takeIf { it.isNotBlank() },
+      feedback = source.stringOrNull("feedback")?.let(NotificationFeedback::fromWire) ?: NotificationFeedback.NONE,
+      senderKey = source.stringOrNull("senderKey"),
+      conversationKey = source.stringOrNull("conversationKey"),
       isMessage = source.get("isMessage")?.asBoolean ?: false,
       adaptation = enumOrDefault(source.get("adaptation")?.asString, NotificationAdaptationAction.KEEP_ORIGINAL),
       adaptationReason = source.get("adaptationReason")?.asString ?: "not_evaluated",
@@ -655,9 +674,24 @@ private class NotificationRecordJsonAdapter : JsonSerializer<NotificationRecord>
       semanticIntent = source.get("semanticIntent")?.asString ?: "UNCERTAIN",
       semanticSource = source.get("semanticSource")?.asString ?: "legacy_rules",
       semanticConfidence = (source.get("semanticConfidence")?.asFloat ?: 0f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f },
-      feedbackAtMs = source.get("feedbackAtMs")?.asLong?.takeIf { it > 0L }
+      feedbackAtMs = source.get("feedbackAtMs")?.asLong?.takeIf { it > 0L },
+      confidence = source.get("confidence")?.takeUnless { it.isJsonNull }?.asDouble ?: 1.0,
+      signature = source.stringOrNull("signature"),
+      lastMessageAtMs = source.get("lastMessageAtMs")?.takeUnless { it.isJsonNull }?.asLong,
+      latestEntryId = source.stringOrNull("latestEntryId"),
+      appLabel = source.stringOrNull("appLabel"),
+      sourceRemoved = source.get("sourceRemoved")?.takeUnless { it.isJsonNull }?.asBoolean ?: false,
+      explanation = source.get("explanation")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { element ->
+        runCatching {
+          val line = element.asJsonObject
+          ExplanationLine(line.get("code").asString, line.get("label").asString, line.get("points").asInt)
+        }.getOrNull()
+      }.orEmpty()
     )
   }
+
+  private fun JsonObject.stringOrNull(key: String): String? =
+    get(key)?.takeUnless { it.isJsonNull }?.asString?.takeIf { it.isNotBlank() }
 
   private inline fun <reified T : Enum<T>> enumOrDefault(value: String?, fallback: T): T =
     runCatching { enumValueOf<T>(value.orEmpty()) }.getOrDefault(fallback)

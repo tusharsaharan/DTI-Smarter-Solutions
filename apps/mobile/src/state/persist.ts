@@ -1,5 +1,5 @@
-import Storage from 'expo-sqlite/kv-store';
 import { featureOrder, type FeatureKey } from '@attune/design-tokens';
+import { kvStorage as Storage } from './kvStorage';
 import { getState, setState, subscribe, initialState } from './store';
 import { getAttuneNative } from '../../modules/attune-native';
 import { refreshFocusState } from './focusActions';
@@ -27,7 +27,11 @@ export async function hydrate(): Promise<void> {
   if (started) return;
   started = true;
   try {
-    const raw = await Storage.getItemAsync(KEY);
+    // A storage backend that never answers must not keep the whole app on a blank screen.
+    const raw = await Promise.race([
+      Storage.getItem(KEY),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+    ]);
     if (raw) {
       const saved = JSON.parse(raw) as Saved;
       setState((s) => ({
@@ -47,7 +51,7 @@ export async function hydrate(): Promise<void> {
     const next = JSON.stringify(snapshot());
     if (next === last) return;
     last = next;
-    Storage.setItemAsync(KEY, next).catch(() => {});
+    Storage.setItem(KEY, next).catch(() => {});
   });
 }
 
@@ -80,7 +84,7 @@ export async function wipeAll() {
     if (!await native.clearHistory('all')) throw new Error('History could not be deleted. Try deleting again.');
     await refreshFocusState();
   }
-  await Storage.removeItemAsync(KEY);
+  await Storage.removeItem(KEY);
   suppressPersist = true;
   try {
     setState({ ...initialState, hydrated: true, focus: native ? getState().focus : null,

@@ -91,6 +91,3 @@ object AndroidNotificationParser {
     if (containsKey(key)) getBoolean(key) else null
   }.getOrNull()
 }
-
-fun NotificationParser.parse(notification: Notification, packageName: String? = null, receivedAtMs: Long = System.currentTimeMillis()) =
-  AndroidNotificationParser.parse(notification, packageName, receivedAtMs)

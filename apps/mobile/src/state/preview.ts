@@ -3,9 +3,55 @@
  * services exist. Never loaded in release builds (guarded by __DEV__ at the call site).
  */
 import { setState, initialState, type AttuneState } from './store';
+import type { RankedNotification, SenderTier } from './types';
 
 const now = Date.now();
 const min = 60_000;
+
+function previewItem(
+  id: string,
+  app: string,
+  appPackage: string,
+  sender: string,
+  conversation: string | null,
+  text: string,
+  minutesAgo: number,
+  verdict: RankedNotification['verdict'],
+  tier: SenderTier,
+  lines: [string, string, number][],
+  confidence: number,
+): RankedNotification {
+  const explanation = lines.map(([code, label, points]) => ({ code, label, points }));
+  const message = explanation.filter((l) => !l.code.startsWith('sender_') && !l.code.startsWith('app_')).reduce((s, l) => s + l.points, 0);
+  const score = Math.max(0, Math.min(100, 50 + explanation.reduce((s, l) => s + l.points, 0)));
+  return {
+    id,
+    notificationId: `chat-${id}`,
+    app,
+    appPackage,
+    sender,
+    conversation,
+    isGroup: conversation !== null,
+    text,
+    postedAt: now - minutesAgo * min,
+    score: score / 100,
+    tier,
+    urgency: Math.max(0, message) / 40,
+    verdict,
+    state: 'active',
+    reasons: explanation.map((l) => l.code),
+    explanation,
+    confidence,
+    uncertain: confidence < 0.4,
+    components: null,
+    conversationKey: `conv-${id}`,
+    senderKey: null,
+    canReply: verdict === 'priority',
+    canOpenOriginal: verdict !== 'original',
+    canMarkRead: false,
+    adaptationReason: verdict === 'original' ? 'uncertain_left_in_place' : null,
+  };
+}
 
 export function loadDesignPreview() {
   if (!__DEV__) return;
@@ -34,12 +80,29 @@ export function loadDesignPreview() {
       reasons: ['In a calendar event', 'Phone is still', 'On campus Wi-Fi'],
     },
     notifications: [
-      { id: 'n1', app: 'WhatsApp', appPackage: 'com.whatsapp', sender: 'Prof. Mehta', conversation: 'CSE-A 2026', text: 'Exam hall changed to B-204, reporting 9:45 sharp.', postedAt: now - 4 * min, score: 0.94, tier: 'class', urgency: 0.91, verdict: 'priority', reasons: ['Time-sensitive', 'Exam', 'Class group'] },
-      { id: 'n2', app: 'WhatsApp', appPackage: 'com.whatsapp', sender: 'Didi', conversation: null, text: 'call me when free, dadi ka checkup hai', postedAt: now - 11 * min, score: 0.88, tier: 'family', urgency: 0.62, verdict: 'priority', reasons: ['Family', 'Asks for a call'] },
-      { id: 'n3', app: 'WhatsApp', appPackage: 'com.whatsapp', sender: 'Rohit', conversation: 'CSE-A 2026', text: 'this meme is literally us', postedAt: now - 6 * min, score: 0.08, tier: 'class', urgency: 0.02, verdict: 'digest', reasons: ['Low urgency'] },
-      { id: 'n4', app: 'Instagram', appPackage: 'com.instagram.android', sender: 'Instagram', conversation: null, text: 'karan.03 and 4 others liked your reel', postedAt: now - 20 * min, score: 0.05, tier: 'unknown', urgency: 0.01, verdict: 'digest', reasons: ['Social'] },
-      { id: 'n5', app: 'Telegram', appPackage: 'org.telegram.messenger', sender: 'Anjali', conversation: 'DTI Team', text: 'anyone have notes for unit 3?', postedAt: now - 32 * min, score: 0.31, tier: 'close', urgency: 0.2, verdict: 'digest', reasons: ['Question', 'Not urgent'] },
-      { id: 'n6', app: 'Myntra', appPackage: 'com.myntra.android', sender: 'Myntra', conversation: null, text: 'FLAT 60% OFF ends tonight', postedAt: now - 45 * min, score: 0.02, tier: 'unknown', urgency: 0.1, verdict: 'digest', reasons: ['Promotion'] },
+      previewItem('n1', 'WhatsApp', 'com.whatsapp', 'Prof. Mehta', 'CSE-A 2026', 'Exam hall changed to B-204, reporting 9:45 sharp.', 4, 'priority', 'class', [
+        ['sender_class', 'Tagged as class', 8], ['exam', 'Exam, test or viva', 14], ['venue_change', 'Room or venue changed', 20], ['time_reference', 'Mentions a time or day', 6],
+      ], 0.9),
+      previewItem('n2', 'WhatsApp', 'com.whatsapp', 'Didi', null, 'call me when free, dadi ka checkup hai', 11, 'priority', 'family', [
+        ['sender_family', 'Tagged as family', 18], ['callback_request', 'Asks you to call', 14], ['no_rush', 'Says there is no rush', -8],
+      ], 0.85),
+      previewItem('n3', 'WhatsApp', 'com.whatsapp', 'Rohit', 'CSE-A 2026', 'This meme is literally us', 6, 'digest', 'class', [
+        ['sender_class', 'Tagged as class', 8], ['casual_chatter', 'Casual chat, memes or stickers', -16],
+      ], 0.6),
+      previewItem('n4', 'Instagram', 'com.instagram.android', 'Instagram', null, 'karan.03 and 4 others liked your reel', 20, 'digest', 'unknown', [
+        ['social_activity', 'Likes, follows or other social activity', -18], ['app_social', 'Social media app', -8],
+      ], 0.55),
+      previewItem('n5', 'Telegram', 'org.telegram.messenger', 'Anjali', 'DTI Team', 'anyone have notes for unit 3?', 32, 'original', 'close', [
+        ['sender_close', 'Tagged as close friend', 12], ['direct_question', 'Asks a question', 4],
+      ], 0.3),
+      previewItem('n6', 'Myntra', 'com.myntra.android', 'Myntra', null, 'FLAT 60% OFF ends tonight', 45, 'digest', 'unknown', [
+        ['promotion', 'Looks like a promotion or offer', -24], ['app_shopping', 'Shopping or delivery app', -10],
+      ], 0.55),
+    ],
+    notifyPeople: [
+      { key: 'p1', kind: 'conversation', name: 'CSE-A 2026', app: 'WhatsApp', tier: 'class', rule: 'quiet', learnedPoints: -4, responses: 9, lastSeenAt: now - 4 * min },
+      { key: 'p2', kind: 'conversation', name: 'Didi', app: 'WhatsApp', tier: 'family', rule: 'auto', learnedPoints: 15, responses: 12, lastSeenAt: now - 11 * min },
+      { key: 'p3', kind: 'conversation', name: 'DTI Team', app: 'Telegram', tier: 'close', rule: 'auto', learnedPoints: 6, responses: 5, lastSeenAt: now - 32 * min },
     ],
     keyboard: {
       wordsLearned: 312,

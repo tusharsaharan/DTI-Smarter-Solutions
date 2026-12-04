@@ -7,7 +7,10 @@ const status: FeatureStatus = { key: 'notify', enabled: true, mode: 'full', head
 const item = (postedAt: number, verdict: RankedNotification['verdict'] = 'priority'): RankedNotification => ({
   id: String(postedAt), app: 'Messages', appPackage: 'example.messages', sender: 'Class coordinator',
   conversation: null, text: 'Reporting time changed to 9:45.', postedAt, verdict,
-  score: 0.9, tier: 'class', urgency: 0.8, reasons: [],
+  score: 0.9, tier: 'class', urgency: 0.8, reasons: [], explanation: [], confidence: .8,
+  notificationId: String(postedAt), state: 'active', isGroup: false, uncertain: false,
+  components: null, conversationKey: null, senderKey: null, canOpenOriginal: true,
+  canMarkRead: false, canReply: false, adaptationReason: null,
 });
 
 describe('numbered feature index presentation', () => {
@@ -23,6 +26,7 @@ describe('numbered feature index presentation', () => {
     expect(latestPriority([])).toBeNull();
     expect(latestPriority([item(NaN), item(Infinity), item(-1), item(0)])).toBeNull();
     expect(latestPriority([item(NaN), item(20)])?.postedAt).toBe(20);
+    expect(latestPriority([{ ...item(30), state: 'opened' }, item(20)])?.postedAt).toBe(20);
   });
 
   it('exposes the same priority sender and text to assistive technology', () => {
