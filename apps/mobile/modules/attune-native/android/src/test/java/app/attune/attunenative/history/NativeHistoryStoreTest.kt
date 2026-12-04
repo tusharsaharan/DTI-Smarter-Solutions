@@ -1,6 +1,8 @@
 package app.attune.attunenative.history
 
+import app.attune.attunenative.notification.ExplanationLine
 import app.attune.attunenative.notification.NotificationRecord
+import app.attune.attunenative.notification.NotificationScorer
 import app.attune.attunenative.notification.SenderTier
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -92,7 +94,12 @@ class NativeHistoryStoreTest {
       assertEquals(20L, restored.single().postedAtMs)
       assertEquals(80, restored.single().score)
       assertNull(restored.single().text)
+      assertNull(restored.single().sender)
+      assertEquals("sig", restored.single().signature)
+      assertEquals(20L, restored.single().lastMessageAtMs)
+      assertEquals("Exam, test or viva", restored.single().explanation.single().label)
       assertFalse(file.readText().contains("private notification text"))
+      assertFalse(file.readText().contains("Asha"))
     } finally {
       deleteTree(file)
     }
@@ -104,9 +111,12 @@ class NativeHistoryStoreTest {
     postedAtMs = postedAtMs,
     senderTier = SenderTier.UNKNOWN,
     urgencyScore = 0,
-    baseScore = SenderTier.UNKNOWN.baseScore,
-    score = SenderTier.UNKNOWN.baseScore,
+    baseScore = NotificationScorer.NEUTRAL,
+    score = NotificationScorer.NEUTRAL,
     reasonCodes = listOf("sender_unknown"),
+    signature = "sig",
+    lastMessageAtMs = postedAtMs,
+    explanation = listOf(ExplanationLine("exam", "Exam, test or viva", 14)),
     sender = "Asha",
     conversation = "Weekend plans",
     text = "display text"

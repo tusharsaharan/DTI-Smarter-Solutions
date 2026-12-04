@@ -1,15 +1,16 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import type { FeatureKey } from '@attune/design-tokens';
-import { getAttuneNative, type AmbientSampleEvent, type NotificationRankedEvent } from '../../modules/attune-native';
-import { getState, setState } from './store';
 import {
-  normalizeEnvironment,
-  normalizeNativeScore,
-  normalizeNativeUrgency,
-  normalizeRingVolume,
-  normalizeSenderTier,
-  notificationVerdict,
-} from './nativeContract';
+  getAttuneNative,
+  type AmbientSampleEvent,
+  type NativeInboxEntry,
+  type NativeNotificationHealth,
+  type NativePerson,
+  type NotificationRankedEvent,
+} from '../../modules/attune-native';
+import { getState, setState } from './store';
+import { normalizeEnvironment, normalizeRingVolume } from './nativeContract';
+import { applyRankedEvent, mapHealth, mapPerson, mergeNotifications } from './notifyMapping';
 import type {
   AttentionDay,
   ContextSnapshot,
@@ -17,7 +18,6 @@ import type {
   FeatureStatus,
   PermissionKey,
   PermissionStatus,
-  RankedNotification,
   VolumeSample,
 } from './types';
 
@@ -96,6 +96,9 @@ export function deriveFeatureStatuses(
   enabled: Record<FeatureKey, boolean>,
 ): Record<FeatureKey, FeatureStatus> {
   const connected = asBoolean(snapshot.notificationListenerConnected) === true;
+  const notifyHealth = mapHealth(asMap(snapshot.notificationHealth) as unknown as NativeNotificationHealth);
+  const priorityBlocked = notifyHealth?.issues.includes('priority_channel_blocked') ?? false;
+  const appNotificationsBlocked = notifyHealth?.issues.includes('app_notifications_blocked') ?? false;
   const camera = asMap(snapshot.camera);
   const ambient = asMap(snapshot.ambient);
   const usage = asMap(snapshot.usageWindow);
@@ -123,7 +126,11 @@ export function deriveFeatureStatuses(
           ? 'Allow Attune to post priority alerts'
           : !connected
             ? 'Access granted · waiting for listener'
-            : 'Listening for real notifications',
+            : appNotificationsBlocked
+              ? "Attune's notifications are turned off"
+              : priorityBlocked
+                ? 'Priority channel is blocked in settings'
+                : 'Listening for real notifications',
       missing: !notifyAccessReady
         ? ['notificationAccess']
         : permissions.postNotifications === 'denied'
@@ -174,27 +181,6 @@ export function deriveFeatureStatuses(
           : 'Microphone ready · sensing is off',
       missing: micReady ? [] : ['microphone'],
     },
-  };
-}
-
-export function mapNotification(event: NotificationRankedEvent): RankedNotification {
-  const score = normalizeNativeScore(event.score);
-  const urgency = normalizeNativeUrgency(event.urgencyScore);
-  const adaptation = event.adaptation ?? '';
-  const verdict: RankedNotification['verdict'] = notificationVerdict(score, adaptation);
-  return {
-    id: event.id,
-    app: event.packageName,
-    appPackage: event.packageName,
-    sender: event.sender ?? 'Notification',
-    conversation: event.conversation ?? null,
-    text: event.text ?? 'Notification content is available only while the source notification is active.',
-    postedAt: event.postedAtMs,
-    score,
-    tier: normalizeSenderTier(event.senderTier),
-    urgency,
-    verdict,
-    reasons: [...event.reasonCodes, event.adaptationReason].filter((reason): reason is string => Boolean(reason)),
   };
 }
 
@@ -278,13 +264,6 @@ function mapAttentionHistory(records: JsonMap[]): AttentionDay[] {
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-function upsertById<T extends { id: string }>(items: T[], item: T): T[] {
-  const index = items.findIndex((existing) => existing.id === item.id);
-  if (index < 0) return [item, ...items].slice(0, 500);
-  const copy = items.slice();
-  copy[index] = { ...copy[index], ...item };
-  return copy;
-}
 
 function appendVolumeSample(items: VolumeSample[], sample: VolumeSample): VolumeSample[] {
   const next = items.filter((item) => item.at !== sample.at);
@@ -295,6 +274,8 @@ function applyNativeState(
   snapshot: JsonMap,
   interruptibility: JsonMap,
   records: NotificationRankedEvent[],
+  inbox: NativeInboxEntry[] | null,
+  people: NativePerson[] | null,
   ambientHistory: JsonMap[],
   dndHistory: JsonMap[] | null,
   attentionHistory: JsonMap[] | null,
@@ -311,7 +292,9 @@ function applyNativeState(
   setState((state) => {
     const permissions = mapPermissionTruth(snapshot, state.permissions);
     const enabled = Object.fromEntries(FEATURE_KEYS.map((key) => [key, state.features[key].enabled])) as Record<FeatureKey, boolean>;
-    const notifications = records.map(mapNotification).reduce(upsertById, state.notifications);
+    // The encrypted inbox is the source of truth for held/priority messages, so they stay
+    // readable after the app restarts. If it could not be read, keep what is on screen.
+    const notifications = inbox === null ? state.notifications : mergeNotifications(inbox, records, state.notifications);
     const context = mapContext(
       { ...interruptibility, ...asMap(snapshot) },
       latestAmbient ?? state.volume[state.volume.length - 1] ?? null,
@@ -332,6 +315,8 @@ function applyNativeState(
       features: deriveFeatureStatuses({ ...snapshot, ...interruptibility }, permissions, enabled),
       context,
       notifications,
+      notifyPeople: people === null ? state.notifyPeople : people.map(mapPerson),
+      notifyHealth: mapHealth(asMap(snapshot.notificationHealth) as unknown as NativeNotificationHealth) ?? state.notifyHealth,
       keyboard: (() => {
         const keyboard = asMap(snapshot.keyboard);
         if (Object.keys(keyboard).length === 0) return state.keyboard;
@@ -362,6 +347,26 @@ function applyNativeState(
   });
 }
 
+/** Re-reads only Priority Inbox state (inbox, records, people, health) after a native change. */
+export async function refreshNotifications(): Promise<void> {
+  const native = getAttuneNative();
+  if (!native) return;
+  const [inboxResult, recordsResult, peopleResult, healthResult] = await Promise.allSettled([
+    native.getInbox(300),
+    native.getNotificationRecords(200),
+    native.getPeople(),
+    native.getNotificationHealth(),
+  ]);
+  setState((state) => ({
+    notifications:
+      inboxResult.status === 'fulfilled'
+        ? mergeNotifications(inboxResult.value, recordsResult.status === 'fulfilled' ? recordsResult.value : [], state.notifications)
+        : state.notifications,
+    notifyPeople: peopleResult.status === 'fulfilled' ? peopleResult.value.map(mapPerson) : state.notifyPeople,
+    notifyHealth: healthResult.status === 'fulfilled' ? (mapHealth(healthResult.value) ?? state.notifyHealth) : state.notifyHealth,
+  }));
+}
+
 export function startNativeHydration(): () => void {
   const native = getAttuneNative();
   if (!native) return () => {};
@@ -370,22 +375,27 @@ export function startNativeHydration(): () => void {
   const subscriptions: NativeSubscription[] = [];
   const refresh = async () => {
     if (disposed) return;
-    const [statusResult, contextResult, recordsResult, ambientResult, dndResult, attentionResult] = await Promise.allSettled([
-      native.getStatusSnapshot(),
-      native.getInterruptibility(),
-      native.getNotificationRecords(100),
-      native.getAmbientHistory(240),
-      native.getHistory('dnd', 100),
-      native.getHistory('attention', 90),
-    ]);
+    const [statusResult, contextResult, recordsResult, inboxResult, peopleResult, ambientResult, dndResult, attentionResult] =
+      await Promise.allSettled([
+        native.getStatusSnapshot(),
+        native.getInterruptibility(),
+        native.getNotificationRecords(200),
+        native.getInbox(300),
+        native.getPeople(),
+        native.getAmbientHistory(240),
+        native.getHistory('dnd', 100),
+        native.getHistory('attention', 90),
+      ]);
     if (disposed) return;
     const status = statusResult.status === 'fulfilled' ? asMap(statusResult.value) : {};
     const context = contextResult.status === 'fulfilled' ? asMap(contextResult.value) : {};
     const records = recordsResult.status === 'fulfilled' ? recordsResult.value : [];
+    const inbox = inboxResult.status === 'fulfilled' ? inboxResult.value : null;
+    const people = peopleResult.status === 'fulfilled' ? peopleResult.value : null;
     const ambientHistory = ambientResult.status === 'fulfilled' ? ambientResult.value : [];
     const dndHistory = dndResult.status === 'fulfilled' ? historyRecords(dndResult.value, 'records') : null;
     const attentionHistory = attentionResult.status === 'fulfilled' ? historyRecords(attentionResult.value, 'records') : null;
-    applyNativeState(status, context, records, ambientHistory, dndHistory, attentionHistory);
+    applyNativeState(status, context, records, inbox, people, ambientHistory, dndHistory, attentionHistory);
     const focusEnabled = getState().features.focus.enabled;
     if (focusEnabled && context.shouldSuppress === true) {
       void native.applyDnd(true, true, true);
@@ -393,8 +403,10 @@ export function startNativeHydration(): () => void {
   };
 
   subscriptions.push(native.addListener('onNotificationRanked', (event) => {
-    const notification = mapNotification(event);
-    setState((state) => ({ notifications: upsertById(state.notifications, notification) }));
+    setState((state) => ({ notifications: applyRankedEvent(state.notifications, event) }));
+  }));
+  subscriptions.push(native.addListener('onInboxChanged', () => {
+    void refreshNotifications();
   }));
   subscriptions.push(native.addListener('onAmbientSample', (event) => {
     const sample = mapAmbientSample(event);

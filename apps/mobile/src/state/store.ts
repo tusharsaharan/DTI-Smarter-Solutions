@@ -6,6 +6,8 @@ import type {
   FeatureStatus,
   FocusEvent,
   KeyboardStats,
+  NotifyHealth,
+  NotifyPerson,
   PermissionKey,
   PermissionStatus,
   RankedNotification,
@@ -24,6 +26,10 @@ export interface AttuneState {
   features: Record<FeatureKey, FeatureStatus>;
   context: ContextSnapshot | null;
   notifications: RankedNotification[];
+  /** Chats and people seen by Priority Inbox, with explicit tags/rules. */
+  notifyPeople: NotifyPerson[];
+  /** Listener, permission and channel truth for Priority Inbox; null until native reports. */
+  notifyHealth: NotifyHealth | null;
   keyboard: KeyboardStats | null;
   focusLog: FocusEvent[];
   dndActive: boolean;
@@ -66,6 +72,8 @@ export const initialState: AttuneState = {
   },
   context: null,
   notifications: [],
+  notifyPeople: [],
+  notifyHealth: null,
   keyboard: null,
   focusLog: [],
   dndActive: false,

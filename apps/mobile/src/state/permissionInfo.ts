@@ -1,5 +1,6 @@
-import { Linking } from 'react-native';
+import { Linking, PermissionsAndroid, Platform } from 'react-native';
 import type { FeatureKey } from '@attune/design-tokens';
+import { getAttuneNative } from '../../modules/attune-native';
 import type { PermissionKey } from './types';
 
 export interface PermissionInfo {
@@ -94,8 +95,43 @@ export const permissionList: PermissionInfo[] = [
   },
 ];
 
+/**
+ * Android 13+ shows the real runtime dialog for posting notifications. If the user already chose
+ * "Don't allow" twice, Android stops showing it, so we open Attune's notification settings instead.
+ */
+export async function requestPostNotifications(): Promise<'granted' | 'denied' | 'settings'> {
+  const native = getAttuneNative();
+  const openSettings = async () => {
+    try {
+      if (native && (await native.openSettings('app_notifications'))) return;
+    } catch {}
+    await Linking.openSettings().catch(() => {});
+  };
+  if (Platform.OS !== 'android') return 'denied';
+  if (typeof Platform.Version === 'number' && Platform.Version < 33) {
+    await openSettings();
+    return 'settings';
+  }
+  try {
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+    if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+      await openSettings();
+      return 'settings';
+    }
+    return 'denied';
+  } catch {
+    await openSettings();
+    return 'settings';
+  }
+}
+
 /** Opens the right Android settings screen. Never throws; never claims the permission was granted. */
 export async function openPermissionSettings(info: PermissionInfo): Promise<void> {
+  if (info.key === 'postNotifications') {
+    await requestPostNotifications();
+    return;
+  }
   try {
     if (info.intent) {
       await Linking.sendIntent(info.intent);

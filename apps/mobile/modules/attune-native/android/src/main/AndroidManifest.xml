@@ -17,6 +17,15 @@
   <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" />
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+  <!-- Lets Priority Inbox open the source app (WhatsApp, Gmail...) when the original chat link is
+       no longer available, e.g. after Android restarted Attune. Launcher entries only. -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+  </queries>
+
   <application>
     <service
       android:name="app.attune.attunenative.notification.AttuneNotificationListenerService"
@@ -27,6 +36,10 @@
         <action android:name="android.service.notification.NotificationListenerService" />
       </intent-filter>
     </service>
+
+    <receiver
+      android:name="app.attune.attunenative.notification.NotificationActionReceiver"
+      android:exported="false" />
 
     <service
       android:name="app.attune.attunenative.attention.AttuneAttentionCameraService"

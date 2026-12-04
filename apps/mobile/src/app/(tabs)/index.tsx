@@ -15,7 +15,7 @@ const dateLine = () => new Date().toLocaleDateString(undefined, { weekday: 'long
 export default function Today() {
   const hydrated = useAttune((s) => s.hydrated);
   const onboarded = useAttune((s) => s.onboarded);
-  const top = useAttune((s) => s.notifications.find((n) => n.verdict === 'priority') ?? null);
+  const top = useAttune((s) => s.notifications.find((n) => n.verdict === 'priority' && n.state === 'active') ?? null);
 
   if (hydrated && !onboarded) return <Redirect href="/onboarding" />;
 
@@ -34,7 +34,7 @@ export default function Today() {
       </Reveal>
 
       <Reveal index={2}>
-        <FeatureTile feature={notify} variant="wide" detail={top ? `${top.sender} · ${top.text}` : null} />
+        <FeatureTile feature={notify} variant="wide" detail={top ? `${top.sender} · ${top.text ?? 'New priority message'}` : null} />
       </Reveal>
 
       {pairs.map((pair, i) => (

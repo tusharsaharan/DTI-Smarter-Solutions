@@ -25,11 +25,15 @@ import app.attune.attunenative.keyboard.AttuneInputMethodService
 import app.attune.attunenative.keyboard.EncryptedTokenLearnerStore
 import app.attune.attunenative.keyboard.HinglishTokenLearner
 import app.attune.attunenative.keyboard.KeyboardRuntime
+import app.attune.attunenative.notification.AttuneNotificationChannels
 import app.attune.attunenative.notification.AttuneNotificationListenerService
+import app.attune.attunenative.notification.ChatRule
+import app.attune.attunenative.notification.FeedbackKind
 import app.attune.attunenative.notification.NotificationAccessChecker
-import app.attune.attunenative.notification.FileNotificationDigestStore
-import app.attune.attunenative.notification.NotificationFeedback
 import app.attune.attunenative.notification.NotificationAdaptationSettings
+import app.attune.attunenative.notification.NotificationEngine
+import app.attune.attunenative.notification.NotificationListenerHealth
+import app.attune.attunenative.notification.SenderTier
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -45,6 +49,7 @@ class AttuneNativeModule : Module() {
 
     Events(
       "onNotificationRanked",
+      "onInboxChanged",
       "onAmbientSample",
       "onAttentionFrame",
       "onNativeStatusChanged"
@@ -67,9 +72,8 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("clearNotificationRecords") {
-      val cleared = historyStore().clearNotifications()
-      notificationDigestStore().clear()
-      cleared
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.clearAll() }
     }
 
     AsyncFunction("setNotificationAdaptationEnabled") { enabled: Boolean ->
@@ -77,9 +81,54 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("deleteNotificationRecord") { id: String ->
-      val deleted = historyStore().deleteNotification(id)
-      notificationDigestStore().remove(id)
-      deleted
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.delete(id) }
+    }
+
+    // ── Priority Inbox ──────────────────────────────────────────────────────────
+    AsyncFunction("getInbox") { limit: Int? ->
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.inboxList((limit ?: 200).coerceIn(0, 300)) }
+    }
+
+    AsyncFunction("openNotification") { id: String ->
+      val engine = notificationEngine()
+      val launcher = appContext.currentActivity
+      NotificationEngine.serial { engine.open(id, launcher) }
+    }
+
+    AsyncFunction("replyToNotification") { id: String, text: String ->
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.reply(id, text) }
+    }
+
+    AsyncFunction("markNotificationRead") { id: String ->
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.markRead(id) }
+    }
+
+    AsyncFunction("getPeople") {
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.peopleList() }
+    }
+
+    AsyncFunction("setConversationTier") { key: String, tier: String ->
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.setTier(key, SenderTier.fromWire(tier)) }
+    }
+
+    AsyncFunction("setConversationRule") { key: String, rule: String ->
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.setRule(key, ChatRule.fromWire(rule)) }
+    }
+
+    AsyncFunction("clearNotificationLearning") {
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.clearLearning() }
+    }
+
+    AsyncFunction("getNotificationHealth") {
+      NotificationListenerHealth.snapshot(requireContext())
     }
 
     AsyncFunction("clearKeyboardLearning") {
@@ -122,10 +171,11 @@ class AttuneNativeModule : Module() {
       clearHistory(kind)
     }
 
+    // Returns the re-scored message (score, verdict, explanation) so the screen shows the real result.
     AsyncFunction("submitNotificationFeedback") { id: String, feedback: String ->
-      val parsed = NotificationFeedback.fromWire(feedback) ?: return@AsyncFunction false
-      val updated = historyStore().updateNotificationFeedback(id, parsed) ?: return@AsyncFunction false
-      true
+      val kind = FeedbackKind.fromWire(feedback) ?: return@AsyncFunction null
+      val engine = notificationEngine()
+      NotificationEngine.serial { engine.feedback(id, kind) }
     }
 
     AsyncFunction("getKeyboardSuggestions") { prefix: String, limit: Int? ->
@@ -169,10 +219,12 @@ class AttuneNativeModule : Module() {
     }
 
     OnStartObserving("onNotificationRanked") { beginObserving() }
+    OnStartObserving("onInboxChanged") { beginObserving() }
     OnStartObserving("onAmbientSample") { beginObserving() }
     OnStartObserving("onAttentionFrame") { beginObserving() }
     OnStartObserving("onNativeStatusChanged") { beginObserving() }
     OnStopObserving("onNotificationRanked") { endObserving() }
+    OnStopObserving("onInboxChanged") { endObserving() }
     OnStopObserving("onAmbientSample") { endObserving() }
     OnStopObserving("onAttentionFrame") { endObserving() }
     OnStopObserving("onNativeStatusChanged") { endObserving() }
@@ -192,8 +244,7 @@ class AttuneNativeModule : Module() {
   private fun historyStore(): NativeHistoryStore =
     NativeHistoryStore(requireContext().filesDir.resolve("attune_history.json"))
 
-  private fun notificationDigestStore(): FileNotificationDigestStore =
-    FileNotificationDigestStore(requireContext().filesDir.resolve("attune_notification_digest.json"))
+  private fun notificationEngine(): NotificationEngine = NotificationEngine.get(requireContext())
 
   private fun historySnapshot(kind: String?, limit: Int): Map<String, Any?> {
     val store = historyStore()
@@ -223,14 +274,13 @@ class AttuneNativeModule : Module() {
       "dnd", "focus" -> store.clearDnd()
       "attention", "screen_time" -> store.clearAttention()
       "notification", "notifications" -> {
-        val cleared = store.clearNotifications()
-        notificationDigestStore().clear()
-        cleared
+        val engine = notificationEngine()
+        NotificationEngine.serial { engine.clearAll() }
       }
       null, "", "all" -> {
-        val cleared = store.clearAll()
-        notificationDigestStore().clear()
-        cleared
+        val engine = notificationEngine()
+        val notifications = NotificationEngine.serial { engine.clearAll() }
+        store.clearAll() && notifications
       }
       else -> false
     }
@@ -280,7 +330,8 @@ class AttuneNativeModule : Module() {
     return mapOf(
       "permissions" to permissions,
       "notificationAccess" to NotificationAccessChecker.isEnabled(context),
-      "notificationListenerConnected" to app.attune.attunenative.notification.NotificationListenerRuntime.connected,
+      "notificationListenerConnected" to NotificationListenerHealth.connected,
+      "notificationHealth" to NotificationListenerHealth.snapshot(context),
       "dndPolicyAccess" to dnd.hasPolicyAccess(),
       "dndFilter" to dnd.currentFilter(),
       "usageStatsAccess" to usageWindow.usageAccessGranted,
@@ -363,6 +414,22 @@ class AttuneNativeModule : Module() {
       "app", "application" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
         data = android.net.Uri.parse("package:${context.packageName}")
       }
+      "app_notifications", "post_notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+      } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = android.net.Uri.parse("package:${context.packageName}") }
+      }
+      "priority_channel", "digest_channel" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        AttuneNotificationChannels.ensure(context)
+        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+          .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          .putExtra(
+            Settings.EXTRA_CHANNEL_ID,
+            if (setting.trim().lowercase() == "priority_channel") AttuneNotificationChannels.PRIORITY else AttuneNotificationChannels.DIGEST
+          )
+      } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = android.net.Uri.parse("package:${context.packageName}") }
+      }
       else -> return false
     }
     return runCatching {
@@ -385,6 +452,7 @@ class AttuneNativeModule : Module() {
       }
       "notification", "notifications" -> {
         if (!NotificationAccessChecker.isEnabled(context)) return false
+        AttuneNotificationChannels.ensure(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
           android.service.notification.NotificationListenerService.requestRebind(
             ComponentName(context, AttuneNotificationListenerService::class.java)
