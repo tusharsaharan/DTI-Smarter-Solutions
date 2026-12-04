@@ -13,6 +13,7 @@ import type {
   PermissionKey,
   PermissionStatus,
   RankedNotification,
+  VolumeProfile,
   VolumeSample,
 } from './types';
 
@@ -39,6 +40,8 @@ export interface AttuneState {
   attention: AttentionDay[];
   attentionLive: AttentionLiveStatus | null;
   volume: VolumeSample[];
+  /** Saved scheduled ringer profiles. Configuration only; no automatic changes yet. */
+  volumeProfiles: VolumeProfile[];
 }
 
 const allPermissions: PermissionKey[] = [
@@ -85,6 +88,7 @@ export const initialState: AttuneState = {
   attention: [],
   attentionLive: null,
   volume: [],
+  volumeProfiles: [],
 };
 
 let state: AttuneState = initialState;

@@ -203,3 +203,20 @@ export interface VolumeSample {
   confidence?: number | null;
   reason?: string;
 }
+
+/** A saved ringer profile for a recurring local-time window. Configuration only until scheduling ships. */
+export interface VolumeProfile {
+  id: string;
+  name: string;
+  /** Target ring volume as a fraction of the device range, 0..1. */
+  targetVolumeFraction: number;
+  enabled: boolean;
+  /** ISO weekdays, Monday=1 … Sunday=7. For overnight windows this is the start day. */
+  weekdays: number[];
+  /** Local minutes after midnight, 0..1439. */
+  startMinute: number;
+  /** Local minutes after midnight, 0..1439. end < start crosses midnight. */
+  endMinute: number;
+  /** Higher wins when several profiles are active; ties break by latest start then id. */
+  priority: number;
+}

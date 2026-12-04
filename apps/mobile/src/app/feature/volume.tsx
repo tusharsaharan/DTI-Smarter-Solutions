@@ -5,6 +5,7 @@ import { Headphones, Minus, Mic, MicOff, Plus, Volume2 } from 'lucide-react-nati
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
 import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { AmbientProfiles } from '@/components/AmbientProfiles';
 import { useAttune } from '@/state/store';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
 import { haptic } from '@/lib/haptics';
@@ -177,6 +178,10 @@ export default function VolumeScreen() {
       </Reveal>
 
       <Reveal index={6}>
+        <AmbientProfiles />
+      </Reveal>
+
+      <Reveal index={7}>
         <PrivacyCard
           senses="Room loudness, one second at a time, and a label like quiet or street."
           stays="Audio lives in memory for one second. Only the background dB, label, confidence and decision reason stay on this phone."
