@@ -17,7 +17,9 @@ data class NotificationAdaptationInput(
   val hasContent: Boolean,
   val hasOpenOriginalFallback: Boolean,
   val canPostAttuneNotification: Boolean,
-  val interpretationCertain: Boolean = true
+  val interpretationCertain: Boolean = true,
+  val confidence: Double = 1.0,
+  val isProtectedCategory: Boolean = false
 )
 
 data class NotificationAdaptationDecision(
@@ -40,10 +42,17 @@ object NotificationAdaptationPolicy {
     if (input.isOngoing) {
       return NotificationAdaptationDecision(NotificationAdaptationAction.KEEP_ORIGINAL, "ongoing_notification")
     }
+    if (input.isProtectedCategory) return NotificationAdaptationDecision(NotificationAdaptationAction.KEEP_ORIGINAL, "protected_category")
     if (!input.interpretationCertain) {
       return NotificationAdaptationDecision(NotificationAdaptationAction.KEEP_ORIGINAL, "meaning_uncertain_preserve_original")
     }
-    if (input.score < LOW_SCORE_THRESHOLD) {
+    if (input.score <= LOW_SCORE_THRESHOLD) {
+      if (!input.confidence.isFinite() || input.confidence < NotificationScorer.MIN_CONFIDENCE_TO_HOLD) {
+        return NotificationAdaptationDecision(NotificationAdaptationAction.KEEP_ORIGINAL, "uncertain_left_in_place")
+      }
+      if (!input.canPostAttuneNotification) {
+        return NotificationAdaptationDecision(NotificationAdaptationAction.KEEP_ORIGINAL, "attune_post_permission_unavailable")
+      }
       return NotificationAdaptationDecision(NotificationAdaptationAction.CANCEL_TO_DIGEST, "below_priority_threshold")
     }
     if (input.score >= HIGH_SCORE_THRESHOLD) {
@@ -82,15 +91,12 @@ object NotificationAdaptationSettings {
 }
 
 object NotificationReasonFormatter {
+  /** Short sub-text for an Attune notification, e.g. "Exam, test or viva · Room or venue changed". */
   fun forScore(score: NotificationScore): String {
-    val reasons = score.reasonCodes
-      .filterNot { it == "sender_unknown" }
-      .map(::humanize)
-    return if (reasons.isEmpty()) {
-      "priority score ${score.points}"
-    } else {
-      reasons.joinToString(", ")
-    }
+    val positives = score.explanation.filter { it.points > 0 }.sortedByDescending { it.points }.take(2)
+    if (positives.isNotEmpty()) return positives.joinToString(" · ") { it.label }
+    val reasons = score.reasonCodes.filterNot { it == "sender_unknown" }.map(::humanize)
+    return if (reasons.isEmpty()) "priority score ${score.points}" else reasons.take(2).joinToString(", ")
   }
 
   private fun humanize(value: String): String = value

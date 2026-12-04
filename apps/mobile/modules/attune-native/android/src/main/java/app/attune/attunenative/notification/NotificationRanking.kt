@@ -2,12 +2,19 @@ package app.attune.attunenative.notification
 
 import java.util.Locale
 
-enum class SenderTier(val baseScore: Int) {
-  FAMILY(42),
-  CLOSE(34),
-  CLASS(27),
-  WORK(25),
-  UNKNOWN(14)
+enum class SenderTier(val baseScore: Int, val points: Int, val label: String) {
+  FAMILY(42, 18, "Tagged as family"),
+  CLOSE(34, 12, "Tagged as close friend"),
+  CLASS(27, 8, "Tagged as class"),
+  WORK(25, 8, "Tagged as work"),
+  UNKNOWN(14, 0, "Sender not tagged");
+
+  companion object {
+    fun fromWire(value: String?): SenderTier? {
+      val normalized = value?.trim()?.uppercase(Locale.ROOT) ?: return null
+      return values().firstOrNull { it.name == normalized }
+    }
+  }
 }
 
 enum class NotificationFeedback(val adjustment: Int) {
@@ -95,8 +102,13 @@ data class NotificationScore(
   val points: Int,
   val basePoints: Int,
   val urgencyScore: Int,
-  val reasonCodes: List<String>
-)
+  val reasonCodes: List<String>,
+  val confidence: Double = 1.0,
+  val components: ScoreComponents = ScoreComponents(0, 0, 0, 0, 0),
+  val explanation: List<ExplanationLine> = emptyList()
+) {
+  val uncertain: Boolean get() = confidence < NotificationScorer.MIN_CONFIDENCE_TO_HOLD
+}
 
 class NotificationScorer {
   fun score(signal: NotificationSignal): NotificationScore {
@@ -152,6 +164,82 @@ class NotificationScorer {
       urgencyScore = signal.urgency.score,
       reasonCodes = (reasons + meaning?.reasonCodes.orEmpty() + contextReasons).distinct()
     )
+  }
+
+  fun score(input: RankingInput): NotificationScore {
+    val understanding = input.understanding
+    val senderPoints = input.senderTier.points
+    val messagePoints = understanding.points
+    // An app prior must never bury a message that clearly matters.
+    val appPoints = if (understanding.hasStrongSignal) 0 else input.appCategory.points
+    val historyPoints = input.personal.points.coerceIn(-MAX_HISTORY, MAX_HISTORY)
+    val base = (NEUTRAL + senderPoints + messagePoints + appPoints).coerceIn(0, 100)
+    val beforeRule = (base + historyPoints).coerceIn(0, 100)
+
+    val afterRule = when (input.rule) {
+      ChatRule.AUTO -> beforeRule
+      ChatRule.ALWAYS_PRIORITY -> maxOf(beforeRule, ALWAYS_PRIORITY_FLOOR)
+      ChatRule.QUIET -> if (understanding.hasStrongSignal) beforeRule else minOf(beforeRule, QUIET_CEILING)
+    }
+    val rulePoints = afterRule - beforeRule
+
+    val tierKnown = input.senderTier != SenderTier.UNKNOWN
+    val confidence = (
+      BASE_CONFIDENCE +
+        0.5 * understanding.evidence +
+        0.25 * input.personal.evidence +
+        (if (tierKnown) 0.15 else 0.0) +
+        (if (input.rule != ChatRule.AUTO) 0.3 else 0.0)
+      ).coerceIn(0.0, 1.0)
+
+    val explanation = buildList {
+      if (tierKnown) add(ExplanationLine("sender_${input.senderTier.name.lowercase(Locale.ROOT)}", input.senderTier.label, senderPoints))
+      understanding.signals.forEach { add(ExplanationLine(it.code, it.label, it.points)) }
+      if (appPoints != 0 && input.appCategory.label != null) {
+        add(ExplanationLine("app_${input.appCategory.name.lowercase(Locale.ROOT)}", input.appCategory.label, appPoints))
+      }
+      if (historyPoints != 0 && input.personal.reasonCode != null && input.personal.label != null) {
+        add(ExplanationLine(input.personal.reasonCode, input.personal.label, historyPoints))
+      }
+      when (input.rule) {
+        ChatRule.AUTO -> Unit
+        ChatRule.ALWAYS_PRIORITY -> add(ExplanationLine("rule_always_priority", "You set this chat to always priority", rulePoints))
+        ChatRule.QUIET -> add(
+          if (understanding.hasStrongSignal) {
+            ExplanationLine("rule_quiet_breakthrough", "Quiet chat, but this message looked important", 0)
+          } else {
+            ExplanationLine("rule_quiet", "You set this chat to quiet", rulePoints)
+          }
+        )
+      }
+      if (understanding.signals.isEmpty() && !tierKnown && historyPoints == 0 && input.rule == ChatRule.AUTO) {
+        add(ExplanationLine("no_signal", "Nothing in this message or your history says it matters yet", 0))
+      }
+    }
+
+    val reasonCodes = buildList {
+      add("sender_${input.senderTier.name.lowercase(Locale.ROOT)}")
+      explanation.map { it.code }.filterNot { it.startsWith("sender_") }.forEach(::add)
+    }.distinct()
+
+    return NotificationScore(
+      points = afterRule,
+      basePoints = base,
+      urgencyScore = messagePoints,
+      reasonCodes = reasonCodes,
+      confidence = confidence,
+      components = ScoreComponents(senderPoints, messagePoints, appPoints, historyPoints, rulePoints),
+      explanation = explanation
+    )
+  }
+
+  companion object {
+    const val NEUTRAL = 50
+    const val MAX_HISTORY = 20
+    const val ALWAYS_PRIORITY_FLOOR = 90
+    const val QUIET_CEILING = 20
+    const val BASE_CONFIDENCE = 0.15
+    const val MIN_CONFIDENCE_TO_HOLD = 0.4
   }
 }
 
