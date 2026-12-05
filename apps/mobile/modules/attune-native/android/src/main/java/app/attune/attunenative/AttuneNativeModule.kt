@@ -239,7 +239,8 @@ class AttuneNativeModule : Module() {
       decision.toMap() + mapOf(
         "capturedAtMs" to snapshot.capturedAtMs,
         "foregroundPackage" to snapshot.foregroundPackage,
-        "usageAccessGranted" to snapshot.usageAccessGranted
+        "usageAccessGranted" to snapshot.usageAccessGranted,
+        "evidence" to snapshot.evidence?.toMap()
       )
     }
 

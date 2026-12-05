@@ -8,6 +8,7 @@ import {
   type NativePerson,
   type NotificationRankedEvent,
 } from '../../modules/attune-native';
+import { readContextEvidence } from '../../modules/attune-native/contextEvidence';
 import { getState, setState } from './store';
 import { normalizeEnvironment, normalizeRingVolume } from './nativeContract';
 import { applyRankedEvent, mapHealth, mapPerson, mergeNotifications } from './notifyMapping';
@@ -226,6 +227,7 @@ function mapContext(snapshot: JsonMap, ambient: VolumeSample | null): ContextSna
   if (score === undefined) return null;
   const status = asMap(snapshot.contextStatus);
   const reasons = asStringArray(snapshot.reasonCodes).map(reasonLabel);
+  const evidence = readContextEvidence(snapshot.evidence) ?? readContextEvidence(status.evidence);
   return {
     at: asNumber(snapshot.capturedAtMs) ?? Date.now(),
     place: 'unknown',
@@ -236,6 +238,7 @@ function mapContext(snapshot: JsonMap, ambient: VolumeSample | null): ContextSna
     environment: ambient?.environment ?? null,
     interruptibility: Math.max(0, Math.min(100, score)),
     reasons: reasons.length > 0 ? reasons : asStringArray(status.captureWarnings).map(reasonLabel),
+    evidence,
   };
 }
 

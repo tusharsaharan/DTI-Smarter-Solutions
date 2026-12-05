@@ -1,5 +1,7 @@
 import { NativeModule, requireNativeModule } from 'expo-modules-core';
 
+export * from './contextEvidence';
+
 export type AttuneNativeStatus = Record<string, unknown>;
 
 export type NativeExplanationLine = { code: string; label: string; points: number };

@@ -3,6 +3,7 @@
  * UI reads only these types, so screens don't change when real services plug in.
  */
 import type { FeatureKey } from '@attune/design-tokens';
+import type { NativeContextEvidence } from '../../modules/attune-native/contextEvidence';
 
 export type PermissionKey =
   | 'notificationAccess'
@@ -47,6 +48,11 @@ export interface ContextSnapshot {
   /** 0 = do not interrupt, 100 = fully available. */
   interruptibility: number;
   reasons: string[];
+  /**
+   * Additive per-signal availability evidence from native. Absent/null when the native build
+   * predates the evidence surface or the payload is malformed; never fabricated on the JS side.
+   */
+  evidence?: NativeContextEvidence | null;
 }
 
 // ── 1 · Priority Inbox ────────────────────────────────────────────────────────
