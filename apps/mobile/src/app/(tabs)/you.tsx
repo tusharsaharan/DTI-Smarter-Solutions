@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 import { ChevronRight, ShieldCheck, Trash2 } from 'lucide-react-native';
 import { control, featureOrder, features, space, useTheme } from '@/theme';
-import { Card, Chip, FeatureIcon, Reveal, Row, Screen, SectionHeader, Switch, Text } from '@/ui';
+import { Card, FeatureIcon, Row, Screen, Switch, Text } from '@/ui';
+import { SectionPicker } from '@/components/SectionPicker';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
 import { useAttune } from '@/state/store';
 import { toggleFeature } from '@/state/nativeActions';
@@ -15,12 +16,13 @@ import type { PermissionStatus } from '@/state/types';
 
 const STATUS: Record<PermissionStatus, string> = { granted: 'Granted', denied: 'Denied', unknown: 'Not checked' };
 
-const TEAM = ['Aman', 'Prince', 'Riya', 'Shreya', 'Rahul', 'Yash', 'Tushar', 'Rakesh', 'Omprakash', 'Varshith'];
+const sections = ['Features', 'Permissions', 'Privacy'] as const;
 
-export default function You() {
+export default function Settings() {
   const { c } = useTheme();
   const permissions = useAttune((s) => s.permissions);
   const enabled = useAttune((s) => s.features);
+  const [section, setSection] = useState<(typeof sections)[number]>('Features');
   const [preview, setPreview] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -43,114 +45,76 @@ export default function You() {
 
   return (
     <Screen title="Settings" compact bottomInset={TAB_BAR_SPACE}>
-      <SectionHeader title="Features" />
-      <Reveal index={1}>
-        <Card>
-          {featureOrder.map((k, n) => (
-            <Row
-              key={k}
-              last={n === featureOrder.length - 1}
-              icon={<FeatureIcon feature={k} size={control.feature.icon} />}
-              title={features[k].name}
-              subtitle={enabled[k].enabled ? enabled[k].headline : 'Off'}
-              trailing={
-                <Switch
-                  value={enabled[k].enabled}
-                   onChange={(v) => void toggleFeature(k, v)}
-                  color={getFeatureColor(k, c)}
-                  accessibilityLabel={`${features[k].name} on or off`}
-                />
-              }
-            />
+      <SectionPicker options={sections} value={section} onChange={setSection} />
+      {section === 'Features' && (
+        <Card style={{ paddingVertical: 0 }}>
+          {featureOrder.map((key, index) => (
+            <Row key={key} last={index === featureOrder.length - 1}
+              icon={<FeatureIcon feature={key} size={control.feature.icon} />}
+              title={features[key].name}
+              trailing={<Switch value={enabled[key].enabled} onChange={(value) => void toggleFeature(key, value)}
+                color={c.feature[key].base} accessibilityLabel={features[key].name} />} />
           ))}
         </Card>
-      </Reveal>
-
-      <SectionHeader title="Permissions" />
-      <Reveal index={2}>
-        <Card>
-          {permissionList.map((p, n) => {
-            const st = permissions[p.key];
-            return (
-              <Row
-                key={p.key}
-                last={n === permissionList.length - 1}
-                title={p.title}
-                subtitle={`${p.optional ? 'Optional · ' : ''}${STATUS[st]}`}
-                onPress={() => openPermissionSettings(p)}
-                trailing={
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
-                    <View style={{ width: space[2], height: space[2], borderRadius: space[2], backgroundColor: dot(st) }} />
-                    <ChevronRight size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
-                  </View>
-                }
-              />
-            );
-          })}
-        </Card>
-      </Reveal>
-
-      <SectionHeader title="Privacy" />
-      <Reveal index={3}>
-        <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space[3], marginBottom: space[4] }}>
+      )}
+      {section === 'Permissions' && (
+        <>
+          <Card style={{ paddingVertical: 0 }}>
+            {permissionList.map((permission, index) => {
+              const status = permissions[permission.key];
+              return (
+                <Row key={permission.key} last={index === permissionList.length - 1}
+                  title={permission.title} subtitle={`${permission.optional ? 'Optional · ' : ''}${STATUS[status]}`}
+                  onPress={() => openPermissionSettings(permission)}
+                  trailing={
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
+                      <View style={{ width: control.dot, height: control.dot, borderRadius: control.dot, backgroundColor: dot(status) }} />
+                      <ChevronRight size={control.iconSmall} color={c.textSecondary} strokeWidth={control.stroke} />
+                    </View>
+                  } />
+              );
+            })}
+          </Card>
+          <Card style={{ paddingVertical: 0 }}>
+            <Row title="Android app settings" onPress={() => void Linking.openSettings().catch(() =>
+              Alert.alert('Android settings unavailable'))}
+              trailing={<ChevronRight size={control.iconSmall} color={c.textSecondary} />} last />
+          </Card>
+        </>
+      )}
+      {section === 'Privacy' && (
+        <>
+          <Card style={{ gap: space[3] }}>
             <ShieldCheck size={control.icon} color={c.success} strokeWidth={control.stroke} />
-            <Text variant="title3" style={{ flex: 1, minWidth: 0 }}>On-device processing</Text>
-          </View>
-          <Text variant="callout" tone="secondary">
-            Messages, typing, audio and video stay on this phone. Model updates are opt-in.
-          </Text>
+            <Text variant="title3">On-device processing</Text>
+            <Text variant="callout" tone="secondary">Messages, typing, audio and camera frames stay on this phone. Keyboard model updates are opt-in.</Text>
+          </Card>
+          <Card style={{ paddingVertical: 0 }}>
+            <Row title={deleting ? 'Deleting data…' : 'Delete all data'} onPress={deleting ? undefined : confirmWipe}
+              icon={<Trash2 size={control.iconSmall} color={c.danger} strokeWidth={control.stroke} />} last />
+          </Card>
+        </>
+      )}
+      {__DEV__ && section === 'Privacy' && (
+        <Card>
           <Row
             last
-            onPress={confirmWipe}
-            icon={<Trash2 size={control.iconSmall} color={c.danger} strokeWidth={control.stroke} />}
-            title={deleting ? 'Deleting on this phone…' : 'Delete all data'}
-            subtitle={deleting ? 'Waiting for storage and Android confirmation' : 'Clear everything Attune stored here'}
+            title="Design preview"
+            subtitle="Fill screens with sample data. Dev builds only."
+            trailing={
+              <Switch
+                value={preview}
+                onChange={(v) => {
+                  setPreview(v);
+                  if (v) loadDesignPreview();
+                  else clearDesignPreview();
+                }}
+                accessibilityLabel="Design preview data"
+              />
+            }
           />
         </Card>
-      </Reveal>
-
-      <SectionHeader title="About" />
-      <Reveal index={4}>
-        <Card>
-          <Text variant="heroCompact">Attune</Text>
-          <Text variant="callout" tone="secondary" style={{ marginTop: space[3] }}>
-            Design Thinking and Innovation project.
-          </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginTop: space[5] }}>
-            {TEAM.map((n) => (
-              <Chip key={n} label={n} />
-            ))}
-          </View>
-        </Card>
-      </Reveal>
-
-      {__DEV__ && (
-        <Reveal index={5}>
-          <Card>
-            <Row
-              last
-              title="Design preview"
-              subtitle="Fill screens with sample data. Dev builds only."
-              trailing={
-                <Switch
-                  value={preview}
-                  onChange={(v) => {
-                    setPreview(v);
-                    if (v) loadDesignPreview();
-                    else clearDesignPreview();
-                  }}
-                  accessibilityLabel="Design preview data"
-                />
-              }
-            />
-          </Card>
-        </Reveal>
       )}
     </Screen>
   );
-}
-
-function getFeatureColor(k: (typeof featureOrder)[number], c: ReturnType<typeof useTheme>['c']) {
-  return c.feature[k].base;
 }

@@ -66,6 +66,11 @@ export default function KeyboardScreen() {
 
   return (
     <Screen compact back title="Attune Keyboard" hero={<FeatureHero feature="keyboard" onGrant={openKeyboardSettings} />}>
+      <Card style={{ gap: space[3] }}>
+        <Button label="Switch keyboard" full onPress={switchKeyboard} icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />} />
+        <Text variant="caption" tone="secondary">Hold Attune’s space bar to switch while typing.</Text>
+        <Button label="Manage keyboards" variant="secondary" full onPress={openKeyboardSettings} />
+      </Card>
       <SectionHeader title="This week" />
       <Reveal>
         <Card>
@@ -86,7 +91,7 @@ export default function KeyboardScreen() {
             <EmptyState
               icon={<KeyboardIcon size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />}
               title="No typing stats yet"
-              body="Use the Attune keyboard for a day. Corrections it avoids and keystrokes it saves will be counted here, on this phone."
+              body="Type with Attune to see your stats."
             />
           )}
         </Card>
@@ -114,7 +119,7 @@ export default function KeyboardScreen() {
               </View>
             </>
           ) : (
-            <EmptyState title="Nothing measured yet" body="Your English, Hinglish and other-language split appears once you have typed a few messages." />
+            <EmptyState title="No language data" />
           )}
         </Card>
       </Reveal>
@@ -126,7 +131,7 @@ export default function KeyboardScreen() {
             value={text}
             onChangeText={setText}
             multiline
-            placeholder="kal ka plan kya hai, let's meet at 5"
+            placeholder="Type here"
             placeholderTextColor={c.textTertiary}
             selectionColor={a.base}
             autoCorrect={false}
@@ -152,18 +157,14 @@ export default function KeyboardScreen() {
                 ))}
               </View>
               <Text variant="caption" tone="tertiary">
-                {hi} of {tokens.length} words read as Hinglish. Code-switched text is never auto-corrected.
+                {hi} of {tokens.length} Hinglish words
               </Text>
             </View>
-          ) : (
-            <Text variant="caption" tone="tertiary" style={{ marginTop: space[3] }}>
-              A preview of how Attune reads each word. Works even before you set it as your keyboard.
-            </Text>
-          )}
+          ) : null}
         </Card>
       </Reveal>
 
-      <SectionHeader title="Learning together" />
+      <SectionHeader title="Keyboard learning" />
       <Reveal index={3}>
         <Card>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[4] }}>
@@ -176,7 +177,7 @@ export default function KeyboardScreen() {
             <Switch value={!!kb?.federated.joined} onChange={setJoined} color={a.base} disabled={!kb} accessibilityLabel="Join federated learning" />
           </View>
           <Text variant="callout" tone="secondary" style={{ marginTop: space[4] }}>
-            Your phone learns from you. Only anonymous, noise-protected updates are shared, never your words.
+            Opt in to share privacy-protected model updates. Typed words stay on this phone.
           </Text>
           {kb ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: space[6], marginTop: space[6] }}>
@@ -186,16 +187,11 @@ export default function KeyboardScreen() {
               <Stat label="Privacy budget ε" value={kb.federated.epsilon === null ? 'Not spent' : kb.federated.epsilon.toFixed(2)} half />
             </View>
           ) : (
-            <Text variant="caption" tone="tertiary" style={{ marginTop: space[4] }}>
-              Rounds, model version and privacy budget will show here once the keyboard has trained on your phone, at night, on Wi-Fi, while charging.
-            </Text>
+<Text variant="caption" tone="secondary" style={{ marginTop: space[4] }}>No learning stats</Text>
           )}
         </Card>
       </Reveal>
 
-      <Button label="Switch keyboard" full onPress={switchKeyboard} icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />} />
-      <Text variant="caption" tone="secondary">Hold Attune’s space bar to switch while typing.</Text>
-      <Button label="Manage keyboards" variant="secondary" full onPress={openKeyboardSettings} />
       <Button label="Delete learned keyboard data" color={a.base} full onPress={deleteLearning} />
 
       <PrivacyCard

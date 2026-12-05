@@ -205,7 +205,7 @@ export default function NotifyScreen() {
       <SectionHeader title="Held for later" />
       {groups.length === 0 ? (
         <Card>
-          <EmptyState title="Nothing held" body="" />
+          <EmptyState title="Nothing held" />
         </Card>
       ) : (
         <View style={{ gap: space[3] }}>
@@ -291,7 +291,7 @@ export default function NotifyScreen() {
       <SectionHeader title="Chats and people" />
       <Card>
         {people.length === 0 ? (
-          <EmptyState icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />} title="No chats seen yet" body="Each chat appears here after its first message. Tag it and set a rule; Attune never guesses who is family." />
+          <EmptyState icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />} title="No chats yet" />
         ) : (
           <View style={{ gap: space[4] }}>
             <View
@@ -358,7 +358,7 @@ export default function NotifyScreen() {
         <View style={{ gap: space[3] }}>
           <Text variant="title3">Your data</Text>
           <Text variant="callout" tone="secondary">
-            Delete a single message with its delete button, or everything here. Deleting a message also removes what Attune learned from it.
+            Deleting a message also clears its learning history.
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
             <SmallButton label="Reset learning" fg={c.text} bg={c.surfaceRaised} onPress={() => confirmClear('learning')} />

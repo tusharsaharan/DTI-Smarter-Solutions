@@ -270,11 +270,11 @@ export default function FocusScreen() {
         </Card>
       </Reveal>
 
-      <SectionHeader title="What Attune did" action={undoable ? 'Undo last change' : undefined} onAction={undo} />
+      <SectionHeader title="Focus history" action={undoable ? 'Undo last change' : undefined} onAction={undo} />
       <Reveal index={3}>
         <Card>
           {sorted.length === 0 ? (
-            <EmptyState icon={<BellOff size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />} title="No changes yet" body="DND changes are logged with their reason. Attune can reverse only the sessions it owns." />
+            <EmptyState icon={<BellOff size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />} title="No changes yet" body="Only sessions started by Attune can be undone." />
           ) : (
             <View>
               <View style={{ position: 'absolute', left: space[4], top: space[2], bottom: space[2], width: 1, backgroundColor: c.border }} />

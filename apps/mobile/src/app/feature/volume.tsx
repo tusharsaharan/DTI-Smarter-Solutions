@@ -110,9 +110,7 @@ export default function VolumeScreen() {
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                 <Text variant="bodyMedium">Microphone access is off</Text>
                 <Text variant="callout" tone="secondary">
-                  Room noise cannot be measured without microphone access, so live sensing stays off.
-                  Scheduled profiles still apply their saved ringer levels. Allow the microphone in
-                  Android settings to turn live sensing back on.
+                  Scheduled profiles still work. Enable the microphone for live noise readings.
                 </Text>
               </View>
             </View>
@@ -140,7 +138,6 @@ export default function VolumeScreen() {
             <EmptyState
               icon={<Mic size={control.iconLarge} color={accent.text} strokeWidth={control.stroke} />}
               title="No readings yet"
-              body="Every half minute or so Attune listens for one second and notes how loud the room is. The trace builds up here."
             />
           )}
         </Card>
@@ -150,10 +147,7 @@ export default function VolumeScreen() {
       <Reveal index={3}>
         <Card>
           <CurveView width={inner} min={minVol} max={maxVol} now={last?.db ?? null} color={c.chart.primary} />
-          <Text variant="callout" tone="secondary" style={{ marginTop: space[3] }}>
-            Attune masks detected speech and uses the remaining background floor, so one person talking
-            does not make your ringer louder. Calendar events and Focus protect the quiet policy.
-          </Text>
+
         </Card>
       </Reveal>
 
@@ -170,8 +164,7 @@ export default function VolumeScreen() {
           <Row
             last
             icon={<Headphones size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
-            title="Headphones: leave volume alone"
-            subtitle="Attune never changes volume while headphones are connected."
+            title="Keep headphone volume unchanged"
             trailing={<Switch value={leaveHeadphones} onChange={(next) => { setLeaveHeadphones(next); void saveConfig(minVol, maxVol, next); }} color={accent.base} accessibilityLabel="Leave volume alone with headphones" />}
           />
         </Card>
