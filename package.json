@@ -3,6 +3,9 @@
   "private": true,
   "workspaces": ["apps/mobile", "packages/*"],
   "scripts": {
-    "check:emoji": "node --test scripts/check-no-emoji.test.mjs && node scripts/check-no-emoji.mjs"
+    "check:emoji": "node --test scripts/check-no-emoji.test.mjs && node scripts/check-no-emoji.mjs",
+    "typecheck": "npm --workspace=@attune/mobile run typecheck",
+    "test": "npm --workspace=@attune/mobile run test",
+    "lint": "npm --workspace=@attune/mobile run lint"
   }
 }

@@ -11,7 +11,17 @@ export async function syncNativeFeature(feature: FeatureKey, enabled: boolean): 
     return enabled ? native.startService('attention') : native.stopService('attention');
   }
   if (feature === 'volume') {
-    return enabled ? native.startService('ambient') : native.stopService('ambient');
+    if (!enabled) return native.stopService('ambient');
+    // Ask only when the user explicitly turns the feature on. Native startService refuses to run
+    // without RECORD_AUDIO, so a denial must leave the switch off rather than fake sensing.
+    // Loaded lazily so unrelated state tests do not pull in the React Native permission module.
+    const { requestMicrophone } = await import('./permissionInfo');
+    const permission = await requestMicrophone();
+    setState((state) => ({
+      permissions: { ...state.permissions, microphone: permission === 'granted' ? 'granted' : 'denied' },
+    }));
+    if (permission !== 'granted') return false;
+    return native.startService('ambient');
   }
   if (feature === 'notify') {
     // Android controls listener access in Settings. This native gate lets the user turn Attune's

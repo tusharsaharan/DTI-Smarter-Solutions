@@ -3,12 +3,15 @@ import { kvStorage as Storage } from './kvStorage';
 import { getState, setState, subscribe, initialState } from './store';
 import { getAttuneNative } from '../../modules/attune-native';
 import { refreshFocusState } from './focusActions';
+import { sanitizeVolumeProfiles } from './volumeProfiles';
 
 const KEY = 'attune.settings.v1';
 
 interface Saved {
   onboarded: boolean;
   enabled: Partial<Record<FeatureKey, boolean>>;
+  /** Unknown on read: decoded defensively so corrupt or older data cannot break hydration. */
+  volumeProfiles?: unknown;
 }
 
 let started = false;
@@ -19,6 +22,7 @@ function snapshot(): Saved {
   return {
     onboarded: s.onboarded,
     enabled: Object.fromEntries(featureOrder.map((k) => [k, s.features[k].enabled])),
+    volumeProfiles: sanitizeVolumeProfiles(s.volumeProfiles),
   };
 }
 
@@ -39,6 +43,7 @@ export async function hydrate(): Promise<void> {
         features: Object.fromEntries(
           featureOrder.map((k) => [k, { ...s.features[k], enabled: saved.enabled?.[k] ?? s.features[k].enabled }]),
         ) as typeof s.features,
+        volumeProfiles: sanitizeVolumeProfiles(saved.volumeProfiles),
       }));
     }
   } catch {

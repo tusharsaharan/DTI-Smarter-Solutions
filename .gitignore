@@ -31,6 +31,7 @@ models/notification/*.log
 models/notification/.maven/
 .playwright-mcp/
 .DS_Store
+.claude/
 *.tsbuildinfo
 legacy/web/node_modules/
 legacy/web/.next/

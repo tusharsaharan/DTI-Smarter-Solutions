@@ -13,7 +13,7 @@ data class TimetableTextCell(val text: String, val left: Int, val top: Int, val 
 internal object TimetableGridParser {
   private data class Day(val cell: TimetableTextCell, val day: Int)
   private data class Slot(val cell: TimetableTextCell, val range: Pair<Int, Int>)
-
+  private val breakLabel = Regex("(?i)\\b(cancelled|canceled|holiday|no class|free|break|l\\s*u\\s*n\\s*c\\s*h)\\b")
   fun parse(input: List<TimetableTextCell>): TimetableParseResult {
     if (input.size > 1500) return TimetableParser.result(emptyList(), listOf("OCR table has too many regions; use a cropped page."))
     val cells = input.filter { it.text.isNotBlank() && it.text.length <= 1024 && it.left >= 0 && it.top >= 0 && it.right > it.left && it.bottom > it.top }
@@ -73,7 +73,7 @@ internal object TimetableGridParser {
     }
     val entries = grouped.mapNotNull { (key, regions) ->
       val title = regions.sortedWith(compareBy<TimetableTextCell> { it.top }.thenBy { it.left }).joinToString(" ") { it.text }
-      if (Regex("(?i)\\b(cancelled|canceled|holiday|no class|free|break|lunch)\\b").containsMatchIn(title)) { cancellations++; null }
+      if (breakLabel.containsMatchIn(title)) { cancellations++; null }
       else TimetableParser.candidate(orderedDays[key.first].day, orderedSlots[key.second].range, title).also { if (it == null) ambiguous++ }
     }
     val warnings = mutableListOf("Image/PDF OCR is an estimate. Check recognition, merged cells and semester dates; date bounds were not inferred.")

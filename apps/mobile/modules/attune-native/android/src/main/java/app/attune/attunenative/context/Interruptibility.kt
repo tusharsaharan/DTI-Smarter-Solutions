@@ -35,7 +35,9 @@ data class ContextSnapshot(
   val nearbyWifiAccessGranted: Boolean = false,
   val wifiSsid: String? = null,
   val wifiSsidSource: String = "unavailable",
-  val captureWarnings: List<String> = emptyList()
+  val captureWarnings: List<String> = emptyList(),
+  /** Structured availability/freshness evidence; never contains raw SSIDs or place labels. */
+  val evidence: ContextEvidence? = null
 ) {
   /**
    * Status is deliberately separate from the values above.  A false value can mean either
@@ -59,7 +61,8 @@ data class ContextSnapshot(
     "nearbyWifiPermissionGranted" to nearbyWifiAccessGranted,
     "wifiSsidAvailable" to !wifiSsid.isNullOrBlank(),
     "wifiSsidSource" to wifiSsidSource,
-    "captureWarnings" to captureWarnings
+    "captureWarnings" to captureWarnings,
+    "evidence" to evidence?.toMap()
   )
 }
 
@@ -178,20 +181,6 @@ class InterruptibilityClassifier {
     if (snapshot.wifiSsid.isNullOrBlank()) add("wifi_ssid_unavailable")
   }
 
-  private fun foregroundCategory(packageName: String?): String? {
-    val packageId = packageName?.lowercase() ?: return null
-    return when {
-      packageId.contains("zoom") ||
-        packageId.contains("meet") ||
-        packageId.contains("teams") ||
-        packageId.contains("webex") -> "meeting"
-      packageId == "com.google.android.apps.maps" ||
-        packageId.contains("waze") ||
-        packageId.contains("navigation") -> "navigation"
-      packageId.contains("youtube") ||
-        packageId.contains("spotify") ||
-        packageId.contains("netflix") -> "media"
-      else -> null
-    }
-  }
+  private fun foregroundCategory(packageName: String?): String? =
+    ForegroundAppCategory.classify(packageName)?.takeUnless { it == "other" }
 }
