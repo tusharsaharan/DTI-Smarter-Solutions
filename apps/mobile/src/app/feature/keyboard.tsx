@@ -36,15 +36,17 @@ export default function KeyboardScreen() {
   ] : [];
 
   const setJoined = async (joined: boolean) => {
-    await getAttuneNative().setFederatedKeyboardEnabled(joined).catch(() => false);
+    const native = getAttuneNative();
+    if (!native || await native.setFederatedKeyboardEnabled(joined).catch(() => false) === false) return;
     setState((s) => (s.keyboard ? { keyboard: { ...s.keyboard, federated: { ...s.keyboard.federated, joined } } } : {}));
     if (joined) {
-      await getAttuneNative().syncFederatedKeyboard().catch(() => null);
+      await native.syncFederatedKeyboard().catch(() => null);
     }
   };
 
   const deleteLearning = async () => {
-    await getAttuneNative().clearKeyboardLearning().catch(() => false);
+    const native = getAttuneNative();
+    if (!native || await native.clearKeyboardLearning().catch(() => false) === false) return;
     setState((s) => (s.keyboard ? {
       keyboard: {
         ...s.keyboard,
