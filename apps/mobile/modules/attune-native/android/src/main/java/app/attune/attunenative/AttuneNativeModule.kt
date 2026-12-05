@@ -33,6 +33,8 @@ import app.attune.attunenative.history.NativeHistoryStore
 import app.attune.attunenative.keyboard.AttuneInputMethodService
 import app.attune.attunenative.keyboard.EncryptedTokenLearnerStore
 import app.attune.attunenative.keyboard.HinglishTokenLearner
+import app.attune.attunenative.keyboard.KeyboardMetricsStore
+import app.attune.attunenative.keyboard.FederatedKeyboardRuntime
 import app.attune.attunenative.keyboard.KeyboardRuntime
 import app.attune.attunenative.notification.AttuneNotificationChannels
 import app.attune.attunenative.notification.AttuneNotificationListenerService
@@ -159,6 +161,26 @@ class AttuneNativeModule : Module() {
       KeyboardRuntime.clearRequested = true
       KeyboardRuntime.learnedTokenCount = 0
       EncryptedTokenLearnerStore(requireContext()).clear()
+      KeyboardMetricsStore(requireContext()).clear()
+      FederatedKeyboardRuntime(requireContext()).clearConsentAndState()
+    }
+
+    AsyncFunction("setFederatedKeyboardEnabled") { enabled: Boolean ->
+      FederatedKeyboardRuntime(requireContext()).setJoined(enabled)
+      if (!enabled) FederatedKeyboardRuntime(requireContext()).clearConsentAndState()
+    }
+
+    AsyncFunction("setFederatedKeyboardEndpoint") { endpoint: String, apiKey: String? ->
+      val runtime = FederatedKeyboardRuntime(requireContext())
+      runtime.setEndpoint(endpoint)
+      runtime.setApiKey(apiKey)
+    }
+
+    AsyncFunction("syncFederatedKeyboard") {
+      val runtime = FederatedKeyboardRuntime(requireContext())
+      val learner = HinglishTokenLearner()
+      EncryptedTokenLearnerStore(requireContext()).load(learner)
+      runtime.sync(learner)
     }
 
     AsyncFunction("getAmbientHistory") { limit: Int? ->
@@ -517,14 +539,23 @@ class AttuneNativeModule : Module() {
       "keyboardLearnedTokenCount" to KeyboardRuntime.learnedTokenCount,
       "keyboard" to mapOf(
         "wordsLearned" to KeyboardRuntime.learnedTokenCount,
-        "correctionsAvoided" to 0,
-        "keystrokesSaved" to 0,
+        "wordsTyped" to KeyboardRuntime.wordsTyped,
+        "suggestionsDisplayed" to KeyboardRuntime.suggestionsDisplayed,
+        "suggestionsAccepted" to KeyboardRuntime.suggestionsAccepted,
+        "suggestionAcceptanceRate" to KeyboardRuntime.acceptanceRate,
+        "correctionsAvoided" to KeyboardRuntime.suggestionsAccepted,
+        "keystrokesSaved" to KeyboardRuntime.keystrokesSaved,
+        "languageMix" to mapOf(
+          "english" to KeyboardRuntime.languageEnglish,
+          "hinglish" to KeyboardRuntime.languageHinglish,
+          "other" to KeyboardRuntime.languageOther
+        ),
         "federated" to mapOf(
-          "joined" to false,
-          "rounds" to 0,
-          "modelVersion" to null,
-          "lastSync" to null,
-          "epsilon" to null
+          "joined" to FederatedKeyboardRuntime(requireContext()).status().joined,
+          "rounds" to FederatedKeyboardRuntime(requireContext()).status().rounds,
+          "modelVersion" to FederatedKeyboardRuntime(requireContext()).status().modelVersion,
+          "lastSync" to FederatedKeyboardRuntime(requireContext()).status().lastSync,
+          "epsilon" to FederatedKeyboardRuntime(requireContext()).status().epsilon
         )
       ),
       "attention" to attention,
