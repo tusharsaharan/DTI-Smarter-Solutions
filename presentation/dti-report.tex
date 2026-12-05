@@ -1,0 +1,843 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[letterpaper,margin=0.68in,top=0.84in,bottom=0.78in,columnsep=0.26in]{geometry}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{ragged2e}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{balance}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=AttuneDeep,citecolor=AttuneDeep,urlcolor=AttuneDeep]{hyperref}
+
+% Black and white academic palette
+\definecolor{AttuneInk}{HTML}{000000}
+\definecolor{AttuneSec}{HTML}{3D3D3D}
+\definecolor{AttuneDeep}{HTML}{111111}
+\definecolor{AttuneSage}{HTML}{666666}
+\definecolor{AttuneSoft}{HTML}{F5F5F5}
+\definecolor{AttuneBorder}{HTML}{CCCCCC}
+\definecolor{AttuneRule}{HTML}{555555}
+
+% Column types & global table styling
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\renewcommand{\arraystretch}{1.14}
+\setlength{\tabcolsep}{5pt}
+
+% Consistent academic captions for figures and tables
+\captionsetup{font={small,color=AttuneSec},labelfont={bf,color=AttuneInk},labelsep=period,skip=6pt}
+\captionsetup[table]{skip=4pt}
+
+% Section formatting
+\titleformat{\section}{\large\bfseries\raggedright\color{AttuneInk}}{\thesection.}{0.5em}{}[\vspace{2pt}\color{AttuneRule}\rule{\linewidth}{0.7pt}]
+\titlespacing*{\section}{0pt}{12pt}{6pt}
+\titleformat{\subsection}{\normalsize\bfseries\itshape\raggedright\color{AttuneDeep}}{\thesubsection.}{0.45em}{}
+\titlespacing*{\subsection}{0pt}{9pt}{3.5pt}
+\titleformat{\paragraph}[runin]{\normalsize\bfseries\color{AttuneInk}}{}{0pt}{}[.\ ]
+\titlespacing*{\paragraph}{0pt}{5.5pt}{4pt}
+
+% Header & Footer
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\itshape\color{AttuneSec} Attune DTI Project Team}
+\fancyhead[R]{\small\itshape\color{AttuneSec} Design Thinking and Innovation Project Report (2026)}
+\fancyfoot[C]{\small\color{AttuneSec}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{AttuneBorder}\leaders\hrule height \headrulewidth\hfill}}
+
+\fancypagestyle{firstpage}{
+  \fancyhf{}
+  \fancyfoot[C]{\small\color{AttuneSec}\thepage}
+  \renewcommand{\headrulewidth}{0pt}
+  \renewcommand{\headrule}{}
+}
+
+\setlength{\headheight}{20pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.5pt}
+
+% Float placement tuning for multi-diagram academic layout
+\renewcommand{\dbltopfraction}{0.94}
+\renewcommand{\dblfloatpagefraction}{0.80}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.82}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.80}
+\setcounter{dbltopnumber}{2}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{6}
+\setlength{\dbltextfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+
+\begin{document}
+
+\twocolumn[
+\begin{@twocolumnfalse}
+\thispagestyle{firstpage}
+\vspace*{-18pt}
+\noindent{\color{AttuneInk}\rule{\textwidth}{1.6pt}}\par\nointerlineskip
+\noindent\colorbox{AttuneSoft}{%
+  \parbox{\dimexpr\textwidth-2\fboxsep\relax}{%
+    \vspace{5pt}%
+    {\small\color{AttuneInk}\textbf{DESIGN THINKING \& INNOVATION} \hspace{4pt}\textbar\hspace{4pt} \color{AttuneSec}Course Project Report (2026)}%
+    \hfill%
+    {\small\color{AttuneInk}\textbf{ATTUNE} \hspace{4pt}\textbar\hspace{4pt} \color{AttuneSec}\textit{On-Device Android Prototype}}%
+    \vspace{5pt}%
+  }%
+}\par\nointerlineskip
+\noindent{\color{AttuneBorder}\rule{\textwidth}{0.6pt}}\par
+
+\vspace{12pt}
+{\fontsize{18.5}{22.5}\selectfont\bfseries\RaggedRight\color{AttuneInk}
+Attune: Same Phone, Just Smarter\\[2pt]
+{\fontsize{13}{17}\selectfont\mdseries\color{AttuneSec}
+A Context-Aware \mbox{Android} Prototype for College Life}\par}
+\vspace{7pt}
+{\normalsize\bfseries\color{AttuneInk} Aman, Prince, Riya, Shreya, Rahul, Yash, Tushar, Rakesh, Omprakash, and Varshith\par}
+\vspace{2pt}
+{\small\itshape\color{AttuneSec} Design Thinking and Innovation Course Project Team \hfill Submission Date: 5 December 2026\par}
+
+\vspace{9pt}
+\noindent{\color{AttuneInk}\rule{\textwidth}{1.0pt}}\par\nointerlineskip
+\noindent\fcolorbox{AttuneBorder}{AttuneSoft}{%
+  \begin{minipage}{\dimexpr\textwidth-2\fboxsep-2\fboxrule\relax}
+    \vspace{5pt}
+    \setlength{\tabcolsep}{8pt}
+    \begin{tabularx}{\linewidth}{@{}>{\RaggedRight\arraybackslash}p{1.62in}!{\color{AttuneBorder}\vline} >{\justifying\arraybackslash}X@{}}
+      {\scriptsize\bfseries\color{AttuneInk}KEYWORDS}\newline\vspace{2pt}%
+      {\footnotesize\color{AttuneSec}%
+      Design thinking\newline
+      Android system services\newline
+      Notification ranking\newline
+      Hinglish code-switching\newline
+      Context-aware interruption\newline
+      Attention estimation\newline
+      Adaptive ringer}
+      &
+      {\scriptsize\bfseries\color{AttuneInk}ABSTRACT}\newline\vspace{2pt}%
+      {\small\color{AttuneInk}%
+      College students use one Android phone for group coordination, coursework, family contact, and daily travel. A phone can give the same response to situations with very different consequences. \textbf{Attune} addresses five such gaps in group-chat ranking, Hinglish input, Do Not Disturb (DND), attention estimates, and ringer volume. The project used the five design thinking modes, clustered 14 brainstormed directions, and built an on-device prototype using Android system interfaces around the loop \textit{Sense $\rightarrow$ Understand $\rightarrow$ Adapt $\rightarrow$ Protect $\rightarrow$ Care}. Integrated source, software verification (540 Kotlin JUnit tests across 48 suites, 113 TypeScript/Vitest tests across 17 suites), an Android 15 emulator build, and an earlier signed gaze package establish the prototype outcome. Historical device findings and a synthetic notification benchmark identify conditions that still need validation. The proposed next step is a voluntary college pilot, followed by a possible Android manufacturer integration if the evidence supports it.}
+    \end{tabularx}
+    \vspace{4pt}
+  \end{minipage}%
+}
+\vspace{10pt}
+\end{@twocolumnfalse}
+]
+
+\section{Problem Statement}
+
+In a busy class group, a late exam venue change can sound like a meme or a request for notes. Students who mute the group may need to reopen it repeatedly to check. Related frictions appear in mixed-language typing, fixed Do Not Disturb schedules, screen-time reports, and static ringer volumes.
+
+Android college students who depend on group chats for academic logistics need to stay reachable for actionable updates without monitoring every alert. They also need phone controls that reflect mixed-language communication, changing availability, uncertain attention, and changing noise. The project addresses the common task of adapting existing phone behavior to the current situation.
+
+\subsection{The Grey Area the Project Chose}
+Muting a chat is a reasonable way to concentrate, and a timetable is a reasonable way to set quiet hours. A student may still need one time-sensitive message from the muted group or a family contact during that period. The grey area is deciding \textit{which information matters now} when the same source also sends routine updates. The student otherwise makes that message-level decision by repeatedly checking the phone.
+
+The same design question connects the other four features. Language choice changes within a sentence. Availability changes during the day. A phone can remain open while its owner looks elsewhere. A ringer setting that works on a railway platform is too loud in a reading room. The team chose this cluster because a single handset, a college routine, and five existing Android inputs gave it a tractable problem to prototype and demonstrate.
+
+\subsection{Related Work and the Remaining Gap}
+Pielot and colleagues examined mobile notifications in everyday life, providing a precedent for observing behavior in context \cite{pielot2014}. Amershi and colleagues' human--AI interaction guidelines support making system behavior understandable and correcting it when the system is wrong \cite{amershi2019}. LinCE \cite{aguilar2020} and Aksharantar \cite{madhani2023} show ways to study code-switching and transliteration. These sources give design and evaluation context; the project did not use their findings as measured Attune outcomes.
+
+\begin{table}[t]
+\centering
+\caption{Existing controls and the proposed difference across all five problems.}
+\label{tab:comparison}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.82in} Y Y@{}}
+\toprule
+\textbf{Problem} & \textbf{Existing approach} & \textbf{Attune's proposed difference} \\
+\midrule
+Group-chat ranking & Android priority controls and channel choices manage categories of alerts. & Read the newest message for a time-, venue-, or deadline-related action in the same chat. \\
+Hinglish typing & Gboard offers language choice and multilingual input. Other open keyboards explore a range of layouts. & Adapt suggestions to local code-switching habits and let students keep the input they chose. \\
+Interruptions & Android DND supports scheduling and exceptions. & Use a reviewed timetable and available activity signals before offering or applying an owned DND change. \\
+Screen time & Digital Wellbeing summarizes app usage. & Expose foreground time, estimated gaze or motion, and unknown time separately. \\
+Ringer volume & Manual ringer settings and existing adaptive audio tools address sound levels in different ways. & Estimate surrounding noise for ringer decisions within limits and with manual override. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Where the comparison stops}
+This report does not make a market-wide exclusivity claim. Google's documented Pixel Adaptive Sound is a nearby example of adapting audio to surroundings \cite{pixel_adaptive}. Attune's specific action is the ringer stream in its student workflow. Product differences, user benefit, and compatibility still require direct comparison and device checks \cite{android_dnd,gboard_help,digital_wellbeing,android_notif_listener}.
+
+The project's proposed contribution is the combination of message-level relevance, changing activity, and visible uncertainty in one on-device experience for mixed-language college life. The project evaluates that combination against ordinary phone controls rather than claiming to have invented the underlying capabilities.
+
+\subsection{Who Needs the Solution}
+College Android users who already rely on a class group to coordinate exams, vivas, classes, and deadlines are the first user segment. The immediate benefit is seeing a late change without keeping the group open. College student services or campus IT would be a separate potential buyer. Section~6 distinguishes the first user, buyer, sponsor, and later manufacturer pitch.
+
+\section{Objectives}
+
+The primary objective is to build one Android prototype with five optional capabilities: use real Android events and native system actions, keep personal inference on the handset, and provide a route back to ordinary controls when permissions, sensor readings, or context are insufficient.
+
+\begin{table}[t]
+\centering
+\caption{Prototype objectives and acceptance criteria.}
+\label{tab:objectives}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.9in} Y@{}}
+\toprule
+\textbf{Objective} & \textbf{Acceptance criterion for the prototype} \\
+\midrule
+Prioritize useful updates & Flag a fresh exam, viva, venue, or deadline change while keeping the original available when meaning is unclear. \\
+Support natural Hinglish & Offer useful local suggestions and preserve language choices. Exclude sensitive editors from learning. \\
+Control interruptions & Use reviewed context, a visible warning, and user exceptions before a supported Android DND change. \\
+Report attention honestly & Separate app-use duration from attention estimates and unknown intervals. Identify when motion replaces camera evidence. \\
+Set an appropriate ringer & Adjust actual ringer volume within user limits and back off when microphone input or control is unavailable. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The deliverable is one Android prototype with five optional capabilities and on-device processing. Clinical attention measurement and campus-wide rollout are outside the project's scope.
+
+\subsection{How Success Would Be Judged}
+For the first use case, success is measured by whether a new room, time, or cancellation reaches the student without adding unnecessary interruptions. Each other feature needs its own outcome measure: fewer typing corrections, correct DND transitions and restoration, observed attention error and coverage, and appropriate volume changes without unnecessary oscillation. Across the app, evaluators should check that students understand permission requests, uncertainty, and override choices.
+
+\subsection{Evaluation Questions}
+\begin{enumerate}[align=left,leftmargin=*,labelsep=5pt,itemsep=3pt,topsep=2pt]
+  \item[\textbf{RQ1.}] Can on-device message ranking help students notice an actionable change inside the same class group where routine messages appear? Compare the same scenario with usual Android settings and with Attune.
+  \item[\textbf{RQ2.}] Which signals are sufficient for action, and which should lead to a warning, an estimate, or no automatic change? Observe permission denial, conflict, and restart cases as well as successful actions.
+  \item[\textbf{RQ3.}] Would a student choose to keep using the feature after the novelty wears off, and could campus IT support it? These are pilot questions; the prototype's automated test counts do not answer them.
+\end{enumerate}
+
+\section{Methodology}
+
+The report progresses from problem background and design methodology to system implementation, software verification, discussion, and limitations. Attune's evidence comes from an engineering design project and automated software verification, organized around Stanford d.school's five Design Thinking modes (\textbf{Empathize, Define, Ideate, Prototype, Test}) \cite{dschool}. Figure~\ref{fig:dt_stages} illustrates this iterative progression.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.96\textwidth]{images/From Friction to Android Innovation.png}
+  \caption{Implementation of the five Design Thinking stages from user personas to multi-layer testing.}
+  \label{fig:dt_stages}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Implementation of the five design thinking stages.}
+\label{tab:stages}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.68in} Y Y@{}}
+\toprule
+\textbf{Stage} & \textbf{Activities and decision} & \textbf{Project evidence} \\
+\midrule
+Empathize & Use the team's phone habits and five scenarios to identify workarounds, emotional costs, and practical consequences. & Overview persona, five student stories, and class-chat empathy synthesis. \\
+Define & Frame the tension between being reachable and staying focused. Write distinct success and fallback conditions for all five problems. & Point of view, scope, objectives, and current-tool comparison. \\
+Ideate & Explore 14 directions across phone UX, education, access, and home life. Cluster five related phone problems and compare simpler alternatives. & Brainstorming board, condensed idea list, and capability mind map. \\
+Prototype & Move from story sketches to a shared Android app. Bind each screen to real signals, permissions, and native system actions. & Mobile UI, Kotlin native modules, design tokens, and Android build artifacts. \\
+Test & Compare expected and observed behavior in software checks and a narrow physical gaze baseline. Use failures to revise evidence and confidence handling. & JUnit and Vitest suites, pinned model reports, emulator build, and device checklists. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{How feedback changed the design}
+Notification work shifted from general importance toward the latest message, explicit college logistics, and abstention on unsupported context. Physical gaze trials exposed false-away and unknown classifications; subsequent implementation added personal calibration, current evidence checks, and continuous signal strength. The project keeps historical baseline measurements separate from post-fix claims.
+
+\paragraph{Decision and evidence log}
+The brainstorming activities and team materials establish the problem stories and the ideas explored. Version control history and engineering notes establish what entered the source. Test reports establish specific technical outcomes. A future campus study would collect adoption, behavior, and preference evidence separately; no dated interview transcripts, workshop ballots, or agreed commercial commitments exist at this stage.
+
+\subsection{Empathize and Attribute the Scenarios}
+The team's empathy work introduces \textbf{Suyash} as the everyday phone user and assigns five feature-specific stories to \textbf{Varun}, \textbf{Aryan}, \textbf{Lakshya}, \textbf{Vivek}, and \textbf{Shivam}. The student project team raised these needs from everyday phone use. These personas represent design scenarios rather than an independently sampled interview study or population prevalence survey.
+
+\begin{table}[t]
+\centering
+\caption{Empathy scenarios and the resulting design decisions.}
+\label{tab:personas}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.76in} Y Y@{}}
+\toprule
+\textbf{Persona and setting} & \textbf{Friction and consequence} & \textbf{Design response} \\
+\midrule
+Varun / class chat & After muting a busy first-year group, he learned about an exam hall change late. A useful update was hard to distinguish from chatter. & Rank the current message. Preserve ordinary delivery when the decision is uncertain. \\
+Aryan / texting home & English autocorrect changes Hinglish messages. He has to retype or switch to wording that sounds less natural. & Keep code-switched input and suggest locally learned forms only when appropriate. \\
+Lakshya / family and viva & A fixed quiet schedule hides urgent family calls, yet a sale alert sounds during a viva later in the day. & Use timetable context and user exceptions, with a visible chance to cancel. \\
+Vivek / screen-time review & A recipe left open, quick glances, and a map affect his usage report. The number feels at odds with his experience. & Keep Android foreground time and estimated gaze or motion in distinct categories. \\
+Shivam / library and train & One ringer is too loud in a quiet library and too hard to hear on a crowded platform. & Use ambient sound levels to change ring volume within the student's own limits. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{What students say, think, do, and feel}
+\textit{Say:} How can a student mute a noisy chat and still see a consequential change? \textit{Think:} Rechecking protects against being late, but interrupts study. \textit{Do:} Mute the group, look at pinned messages, and ask a friend. \textit{Feel:} Quiet brings relief, followed by concern about missing something. This synthesis is based on the class-chat persona and team observations; Figure~\ref{fig:empathy_map} summarizes these tensions.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{images/Class-Chat Empathy Map.png}
+  \caption{Class-chat empathy map illustrating the student's need to reduce interruptions without missing consequential academic updates.}
+  \label{fig:empathy_map}
+\end{figure}
+
+\paragraph{Implications for the prototype}
+Show the reason for a decision. Give students independent permission choices. Keep ordinary delivery available when context is thin. Use labels such as \textit{sensor estimate} and \textit{unknown} when the device lacks adequate evidence. Treat the students' ability to understand and override the system as part of the outcome, alongside task success \cite{amershi2019}.
+
+\subsection{Define the User's Point of View}
+The team framed the student as someone who wants fewer interruptions and also wants to remain reachable for events with consequences. Each feature needed an observable effect and a defined fallback. The difference between a current, context-aware decision and a static setting became the primary design criterion for the next stage.
+
+\subsection{Ideate and Document Alternatives}
+The team's brainstorming process recorded 14 directions across phone UX, education, accessibility, and home life. Figure~\ref{fig:mindmap} shows how the five selected phone ideas branch into signals, on-device models, actions, and privacy boundaries, while Table~\ref{tab:alt_ideas} summarizes the nine alternate directions explored before narrowing scope.
+
+\begin{table}[t]
+\centering
+\caption{Nine alternate directions from the original brainstorming.}
+\label{tab:alt_ideas}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.98in} Y@{}}
+\toprule
+\textbf{Cluster / concept} & \textbf{Question explored and design possibility} \\
+\midrule
+Campus / Smart campus & Could one campus system connect students with people, resources, and ways to get around? \\
+Education / Fairer education & Could broader skills-based routes reduce dependence on one-shot entrance exams? \\
+Education / Fair exam system & Could secure, auditable exam procedures reduce paper leaks and scams? \\
+Public systems / Laws that work & Could everyday rules be easier to understand, follow, verify, and enforce? \\
+Access / Legal access & Could people understand legal documents, find guidance, and locate the right lawyer more easily? \\
+Accessibility / Color blindness & Could a CSS and web design approach make interfaces usable across different color vision conditions? \\
+Families / Attention in families & How might parents' phone habits shape children's attention before children own a device? \\
+Everyday choices / Convenience debt & When does removing friction also erase the moment to reconsider a choice? \\
+Home / Multi-generational home & How might a shared home support each generation's sense that the space belongs to them? \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Why the project chose the phone cluster}
+The five selected problems share the same user, the same handset, and a repeatable college routine. Several can be prototyped directly with existing Android permissions and sensors. This gives the team a clear initial demonstration and specific tests while keeping room to learn which features deserve wider use. The other nine directions remain useful concepts with different stakeholders and implementation dependencies.
+
+\paragraph{Selection logic and simpler alternatives considered}
+Priority Inbox is the clearest first study because a student can observe whether a specific room or time update stays visible. The remaining branches reuse the same product principles of permission, local inference, visible results, and user override. Each module can be tested independently, limiting the impact of an uncertain or unavailable sensor. Simpler alternatives---whole-chat muting, scheduled Focus, manual keyboard additions, usage totals, and manual ringer profiles---are easy to explain and form useful baselines, but Attune's contribution is improving those actions without creating a larger setup or monitoring burden.
+
+\subsection{Prototype, Test, and Refine}
+The project moved from persona sketches to one Android app using native system signals and actions. Tests cover safe behavior around ambiguous evidence, missing permissions, and user overrides. The team used a historical device gaze baseline and synthetic notification cases to guide refinements (Table~\ref{tab:refinements}).
+
+\begin{table}[t]
+\centering
+\caption{Decisions refined during prototyping.}
+\label{tab:refinements}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.82in} Y@{}}
+\toprule
+\textbf{Workstream} & \textbf{What the team tried and what changed} \\
+\midrule
+Notifications & Compared whole-chat muting and generic importance. The prototype checks the newest relevant message and preserves originals when context is unclear. \\
+Attention & Tried an earlier gaze classifier on a phone; the reading trial produced away and unknown results. Subsequent work added calibration, bilateral evidence checks, and continuous signal strength. \\
+Smart Focus and volume & Compared fixed DND and manual ringer profiles with bounded Android actions. A 60s warning, ownership checks, volume limits, and explicit fallbacks improve recoverability. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Implementation}
+
+\subsection{Architecture and Product Loop}
+The mobile shell presents feature status, permission paths, decisions, and overrides. Kotlin owns system-dependent operations such as receiving a notification, committing keyboard text, applying DND, and sampling sensors. A native bridge exposes derived status to the UI. Figure~\ref{fig:mindmap} maps the five capabilities, and Figure~\ref{fig:arch} illustrates cross-feature context sharing and permission fallbacks.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.84\textwidth]{images/Attune_ Five Capabilities Mind Map.png}
+  \caption{Attune capability mind map linking signals, on-device intelligence, actions, and privacy boundaries.}
+  \label{fig:mindmap}
+\end{figure*}
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.84\textwidth]{images/Attune System Architecture Fallback Flow.png}
+  \caption{Cross-feature architecture, shared context layer, and honest permission degradation paths.}
+  \label{fig:arch}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Attune's five-step product loop.}
+\label{tab:loop}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.68in} Y Y@{}}
+\toprule
+\textbf{Step} & \textbf{What happens} & \textbf{Example} \\
+\midrule
+Sense & Read a permitted signal with its source and time. & Android posts a class-group notification. \\
+Understand & Interpret relevant context and represent uncertainty. & The latest sentence asserts a new viva room. \\
+Adapt & Use an Android action only when policy and permission allow. & A priority alert points back to the source chat. \\
+Protect & Limit data and handle missing permission or weak evidence. & An ambiguous follow-up stays as an original alert. \\
+Care & Show a reason and give the student a way to override. & The student can open the chat, correct the ranking, or disable the feature. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Repository modules and responsibilities.}
+\label{tab:modules}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{1.28in} Y@{}}
+\toprule
+\textbf{Source location} & \textbf{Role in the prototype} \\
+\midrule
+\texttt{apps/mobile} & Expo Router screens, shared UI components, state hydration, and TypeScript tests. \\
+\texttt{apps/mobile/\allowbreak modules/\allowbreak attune-native} & Kotlin system integrations, feature policies, native model assets, and JUnit tests. \\
+\texttt{packages/\allowbreak design-tokens} & Shared palette, typography, spacing, and interface values. \\
+\texttt{models/attention} \& \newline \texttt{models/notification} & Pinned model provenance, calibration protocol, test fixtures, and offline evaluation. \\
+\texttt{server/fl} \& \texttt{legacy/web} & Optional numeric aggregation foundation and earlier gaze experiments. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Camera and microphone service behavior depends on Android foreground-service rules \cite{android_fgs}. DND and notification access are separate capabilities. The app defers to system state and exposes disabled or uncertain modes where it lacks authority \cite{android_dnd,android_notif_listener}.
+
+\subsection{Priority Inbox}
+
+\paragraph{Signal and interpretation}
+The Kotlin listener receives Android notification events and extracts the latest relevant message body, sender, application, and conversation metadata when Android provides them \cite{android_notif_listener}. Group titles, older bundled messages, and quoted text can mention an exam without making the newest message urgent; the parser and context rules protect against these cases. College context specifically covers exams, vivas, classes, deadlines, cancellations, timings, and venues in English and Hinglish.
+
+A pinned multilingual DistilUSE encoder runs locally through ONNX Runtime on supported ARM64 Android devices \cite{onnxruntime,sentence_transformers}. WordPiece tokenization is checked against the pinned vocabulary \cite{hf_tokenizers}. A small six-class intent head supplies additional evidence where its confidence ($0.55$), separation ($0.25$), and out-of-distribution similarity ($0.30$) gates permit it. Project rules and corroborating context can accept, downweight, or reject the signal. Personal feedback is bounded so habit history cannot erase an explicit current change. Figure~\ref{fig:priority_flow} illustrates the end-to-end policy decision flow, while Figure~\ref{fig:nlp_pipeline} details the local NLP inference stages.
+
+\paragraph{Delivery and recovery}
+A policy layer decides whether to surface a priority item, hold an eligible item, or preserve the original. It checks permission, confidence, and whether a usable route back to the original exists before replacing an alert. The encrypted inbox retains managed items across restarts (with 7-day expiry). Open-original, reply, and read actions depend on the originating app's available intents. Re-post, update, dismiss, and cooldown handling limit duplicate alerts and preserve user actions. Unknown, restricted, or incomplete evidence leaves ordinary delivery available \cite{android_dnd,android_keystore}.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{images/Priority Inbox Decision Flow.png}
+  \caption{Priority Inbox decision flow showing notification interpretation, contextual policy evaluation, confidence safeguards, and safe notification handling.}
+  \label{fig:priority_flow}
+\end{figure*}
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{images/On-Device NLP Pipeline Flowchart.png}
+  \caption{On-device NLP pipeline illustrating local text processing, intent classification, and confidence-aware inference.}
+  \label{fig:nlp_pipeline}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Synthetic college message cases and expected handling.}
+\label{tab:notify_cases}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{1.15in} Y@{}}
+\toprule
+\textbf{Synthetic example} & \textbf{Expected behavior} \\
+\midrule
+``Kal ki viva B-204 mein 9:30 se hai.'' & A specific current time and venue can support priority when the source is eligible. \\
+``Viva cancel nahi hai.'' & Negation changes the meaning. The word ``cancel'' alone does not imply cancellation. \\
+``Did they move it?'' & The reference lacks enough context. Keep the original notification visible. \\
+``Last year our exam moved rooms.'' & A historical message should not be treated as a current venue change. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Hinglish Keyboard}
+
+\paragraph{From persona to interaction}
+Aryan's friction is the cost of correcting the keyboard while composing a normal mixed-language message. Attune lets the user select a real Android input method \cite{android_ime}. The local implementation uses an editor connection, a suggestion strip, and an incremental token learner. Learned frequencies and prefix matching support short suggestions, and the student chooses whether to accept them \cite{aguilar2020,madhani2023}. As shown in Figure~\ref{fig:keyboard_flow}, the local workflow keeps suggestions user-controlled and excludes sensitive fields.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{images/Hinglish Keyboard Workflow Infographic.png}
+  \caption{Hinglish keyboard workflow showing local token learning, suggestion generation, and user-controlled acceptance.}
+  \label{fig:keyboard_flow}
+\end{figure*}
+
+\paragraph{Privacy and personal learning}
+The learner accumulates eligible tokens and stores a protected local snapshot. Editor policy disables learning in supported sensitive fields and resets transient state when leaving an editor \cite{android_keystore}. Users can clear learned data and switch back to their usual keyboard at any time.
+
+\paragraph{Optional federated foundation}
+The repository includes an optional FastAPI service for bounded numeric model deltas and an adapter for Flower \cite{mcmahan2017,flower_labs}. A weighted FedAvg round requires at least two eligible submissions by default, clips received updates, rejects stale versions, and publishes an aggregate only when a round completes. Device-side clipped and Gaussian-noised declarations are recorded, though robust differential privacy and a live multi-device round remain outside the demonstrated outcome.
+
+\paragraph{Foundation and inspiration}
+FlorisBoard was identified early as a reference for a privacy-oriented Android keyboard, alongside HeliBoard and AnySoftKeyboard \cite{florisboard,heliboard,anysoftkeyboard}. The application source contains Attune's own native input method service, while IndicXlit remains a planned transliteration seed rather than a bundled asset \cite{ai4bharat}.
+
+\subsection{Smart Focus}
+
+\paragraph{Input and review}
+A student imports a timetable or adds sessions manually. The prototype handles text, CSV, and \texttt{.ics} calendar formats locally, while image and PDF flows can use bundled ML Kit text recognition and Android's PDF facilities \cite{mlkit_ocr,mlkit_terms}. Explicit user review is central (bounded to 180 days) because a schedule records a planned activity rather than confirming actual attendance.
+
+\paragraph{Decision and warning}
+The Kotlin engine combines the reviewed schedule with available context (live calendar, foreground app, charging, headphones) and bounded user-choice history via CPU-only logistic gradient boosting (24 depth-1 trees). When an eligible automatic session is prepared, native scheduling verifies that Android actually posted the warning and starts a cancellable 60-second countdown \cite{android_alarms,android_notif_perm}. A late, invalidated, or unsupported action is discarded.
+
+\paragraph{Ownership, fallback, and deletion}
+The feature applies a real DND action only when Android grants policy access \cite{android_dnd}. An owned automatic session is tracked via an encrypted UUID ownership ledger so cancellation or expiry can restore the previous setting where permitted. External or manual changes retain ownership. Deleting Focus data cancels eligible automation and removes locally stored priors and learned choices. Figure~\ref{fig:focus_flow} outlines these session state transitions and recovery safeguards.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.82\textwidth]{images/Smart Focus Session State Flow.png}
+  \caption{Smart Focus session state flow illustrating timetable review, warning countdown, permission checks, DND ownership, and recovery safeguards.}
+  \label{fig:focus_flow}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Smart Focus permission, warning, and ownership cases.}
+\label{tab:focus_cases}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{1.0in} Y@{}}
+\toprule
+\textbf{Scenario} & \textbf{Expected result} \\
+\midrule
+Opt-in class session with full access & A visible countdown with skip, followed by the permitted DND state if evidence remains current. \\
+Notification or policy access removed & Show what is unavailable and avoid a silent automatic change. \\
+Student changes DND manually & Respect the external choice and restrict restoration to the action this feature owns. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{True Screen Time}
+
+\paragraph{Foreground accounting}
+Android usage events provide the baseline for local-day foreground activity where Usage access is granted \cite{android_usagestats}. Attention service events account for consecutive observed intervals and attach app and hour to that same evidence when possible. The history distinguishes looking estimates, away estimates, and unknown time, expiring stale readings without reclassifying past foreground time.
+
+\paragraph{Camera path and personal checks}
+With permission and an eligible foreground service, Camera2 captures duty-cycled frames at 2 Hz for local MediaPipe Face Landmarker inference \cite{android_camera2,mediapipe_face}. Kotlin combines both eyes, eyelid state, head direction, and agreement across evidence channels. Calibration uses five screen targets and verifies reading and off-screen positions before saving a small device-position-specific profile. Transition, no-face, closed eyes, and weak or conflicting evidence produce \textit{unknown}.
+
+\paragraph{When the camera is denied or unavailable}
+A separate sensor path uses gravity or accelerometer posture, available gyroscope or proximity signals, and recent interaction \cite{android_sensors}. It supports a clearly labelled estimate under suitable evidence; stillness and motion alone never prove active attention. Figure~\ref{fig:attention_pipeline} shows how foreground usage accounting combines with optional visual or motion evidence.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.94\textwidth]{images/True Screen Time Attention Pipeline.png}
+  \caption{True Screen Time pipeline combining foreground usage accounting with optional attention evidence to derive LOOKING, AWAY, and UNKNOWN estimates.}
+  \label{fig:attention_pipeline}
+\end{figure*}
+
+\paragraph{The fixed 72 and 15 readings}
+An earlier classifier assigned fixed direction scores. The subsequent gaze policy computes a continuous signal strength from fresh bilateral eye visibility, closeness to a decision boundary, and agreement between channels, plus a reading-specific correction for a bounded central-eye pattern. Camera frames and landmarks remain transient and are never stored or transmitted.
+
+\subsection{Ambient Volume}
+
+\paragraph{Signal and native action}
+The Android service obtains microphone permission and samples bounded 1-second PCM audio windows every 20--30 seconds \cite{android_audio,android_fgs}. It derives an approximate sound level and an acoustic context, then applies a decision to Android's ring stream within user-configured min/max limits using hysteresis and audio-route checks. A calibrated offset supports rough levels rather than certified sound-meter measurements.
+
+\paragraph{Fallback and interaction}
+If microphone access or capture fails, ordinary ringer control is preserved and the sensing state is reported accurately. Headphones, protected audio modes, and transient spikes are respected via hysteresis and evidence gates. Figure~\ref{fig:ambient_loop} depicts this bounded control loop and its permission-denied fallback.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.86\textwidth]{images/Ambient Volume Feedback Control Loop.png}
+  \caption{Ambient Volume feedback control loop showing acoustic sampling, sound estimation, evidence checks, and bounded ringer-volume adjustment.}
+  \label{fig:ambient_loop}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Ambient Volume scenarios and expected actions.}
+\label{tab:volume_cases}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.95in} Y@{}}
+\toprule
+\textbf{Scenario} & \textbf{What the prototype should show} \\
+\midrule
+Library to noisy platform & Measure steady conditions, change within the configured range, and show the reason. \\
+Short loud transient & Use hysteresis and evidence gates to reduce unnecessary movement. \\
+Permission removed or interrupted & Stop sensing and retain manual control with accurate status. \\
+Headphones or protected mode & Respect the audio route and supported system policies. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Model and test boundary}
+YAMNet is a reference for future environment classification \cite{yamnet}; it was not bundled in the documented prototype. The present flow uses local signal processing and conservative estimates without retaining or transmitting raw audio.
+
+\subsection{Permissions, Privacy, and Supporting Design Assets}
+
+\begin{table}[t]
+\centering
+\caption{Permission and fallback summary by capability.}
+\label{tab:permissions}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.8in} Y Y@{}}
+\toprule
+\textbf{Capability} & \textbf{Permission and retained data} & \textbf{Denied or unavailable} \\
+\midrule
+Priority Inbox & Notification access and posting permission. Managed messages may live in an encrypted inbox. & Keep original delivery and avoid unsupported replacement. \\
+Keyboard & Student selects the system IME. Eligible learned tokens stay in local protected storage. & Continue with the selected system keyboard. Sensitive input disables learning. \\
+Smart Focus & DND access and a usable warning channel. Store reviewed schedules and bounded history privately. & Use manual controls or show pending/blocked action status. \\
+True Screen Time & Usage access, optional camera, short-lived frames, and derived attention totals. & Use motion estimate if supported. Otherwise report unknown or unavailable. \\
+Ambient Volume & Microphone permission for local temporary windows and derived state. & Pause automatic sampling and keep ordinary volume controls. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Boundary for data and services}
+No raw notification text, typed text, audio, video, or calendar data is uploaded for model work. The optional federation service accepts numeric deltas only, and its privacy limitations are disclosed. Android Keystore protects relevant local secrets \cite{android_keystore}. ML Kit performs recognition on-device, with its terms separately describing SDK usage metrics \cite{mlkit_terms}. Figure~\ref{fig:privacy_lifecycle} summarizes this local-first data lifecycle across all five capabilities.
+
+\begin{figure*}[tp]
+  \centering
+  \includegraphics[width=0.94\textwidth]{images/Privacy-First Local Data Lifecycle.png}
+  \caption{Privacy-first data lifecycle showing permission-based inputs, on-device processing, protected local storage, and optional aggregate federation.}
+  \label{fig:privacy_lifecycle}
+\end{figure*}
+
+\paragraph{Design files and traceability}
+Supporting artifacts in the submission folder include the Design Thinking stages document, brainstorming and contributions summary, Canva design context brief, and eleven visual diagrams (Figures~\ref{fig:dt_stages}--\ref{fig:privacy_lifecycle}). The UI treatment follows the calm Attune design vocabulary, with light and dark themes, shared tokens, and status copy that remains understandable without relying on color or motion alone.
+
+\FloatBarrier
+\section{Final Outcome}
+
+\subsection{Integrated Android Prototype and Software Verification}
+Source revision \texttt{4ee29bc} (and subsequent cleanup commit \texttt{b5f3ecc}) includes the integrated ranking, encrypted Priority Inbox delivery work, and attention accounting merge. Retained native JUnit reports contain \textbf{540 passing tests across 48 suites} (0 failures, 0 errors, 0 skipped). Mobile TypeScript checks pass \textbf{113 Vitest tests across 17 suites}, strict \texttt{tsc {-}{-}noEmit}, Expo lint, and 5 authored-emoji checker tests across 318 text files. A debug APK was also compiled via Gradle and installed on an Android 15 (\texttt{attune\_api35}) emulator to verify UI rendering, native module autolinking, and \texttt{NotificationListenerService} binding.
+
+\begin{table}[t]
+\centering
+\caption{Evidence at the integrated revision and outstanding checks.}
+\label{tab:verification}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.82in} Y Y@{}}
+\toprule
+\textbf{Feature} & \textbf{What the evidence covers} & \textbf{What remains open} \\
+\midrule
+Priority Inbox & Latest-message parsing, college rules, semantic parity, feedback, and action safeguards. & Real delivery, source action behavior, false suppressions, latency, and OEM variations. \\
+Hinglish keyboard & Local learner logic and a native Android IME in the source. & Representative correction rates, a device usability study, and an integrated federated round. \\
+Smart Focus & Timetable parsing, warning and expiry, ownership and transaction boundaries. & DND behavior and restoration on different handsets, including device idle and manual overrides. \\
+True Screen Time & Physical baseline, software fixes, usage accounting, and signed gaze build. & Post-fix physical gaze accuracy, battery, and thermal performance across users and devices. \\
+Ambient Volume & Bounded controller and native audio service paths. & Consistent sound-level behavior across microphone hardware and settings. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Prototype package}
+An earlier signed \texttt{Attune-gaze-fixed.apk} (16 November 2026, SHA-256 \texttt{14a1aa0006dc3ed3cd555c5cf1f6b98} \texttt{573c6a79bcaca8df0f8e5c9beb8d1e64f}) is an ARM64 package (\texttt{app.attune.phone}, v0.1.0, min API 24, target API 36) with gaze corrections and attention accounting, preceding the later inbox merge. A fresh build from the integrated source is used for full-suite demonstrations.
+
+\subsection{CPU Model Evidence and Historical Device Results}
+
+\paragraph{Notification intent head / CPU experiment}
+The frozen multilingual encoder was paired with an intent head fit on 384 synthetic examples across 48 families. Separate 48-example temperature and 80-example gate-selection sets fixed calibration before reading the frozen benchmark. The datasets were agent-authored without independent human review; runtime decision rules and Android delivery were outside this benchmark (Table~\ref{tab:intent_bench}). Held-out in-domain calibration error was $0.206$.
+
+\begin{table}[t]
+\centering
+\caption{Frozen notification intent-head synthetic CPU benchmark.}
+\label{tab:intent_bench}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{1.15in} L{0.7in} Y@{}}
+\toprule
+\textbf{Frozen benchmark measure} & \textbf{Observed} & \textbf{Interpretation} \\
+\midrule
+Exact agreement including abstentions & 20 / 32 & 62.5\% on this synthetic benchmark. \\
+Accepted / correct among accepted & 22 / 32, 17 / 22 & 77.27\% of accepted predictions correct; 5 errors. \\
+Out-of-distribution rejection & 3 / 4 & Useful abstention signal with incomplete coverage. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Attention / earlier physical baseline}
+On one Android 16 handset, an earlier baseline verified install, camera/motion switching, live capture, and lock/unlock behavior using two self-labeled conditions (excluding the first 3 seconds of each trial; Table~\ref{tab:gaze_baseline}). That older uncalibrated policy failed to recognize reading ($40.6\%$ known coverage; $12.0\%$ correct duration; $131$\,ms median and $175.7$\,ms 95th-percentile latency across 39 arrivals), directly motivating the later continuous signal-strength and personal calibration work.
+
+\begin{table}[t]
+\centering
+\caption{Historical uncalibrated gaze smoke test durations.}
+\label{tab:gaze_baseline}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}Y L{0.50in} L{0.50in} L{0.58in}@{}}
+\toprule
+\textbf{Participant behavior} & \textbf{Looking} & \textbf{Away} & \textbf{Unknown} \\
+\midrule
+Reading the screen & 0.000 s & 9.568 s & 7.186 s \\
+Looking beside the phone & 0.000 s & 4.012 s & 12.718 s \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Demonstration and Observation Checklist}
+To demonstrate on a physical Android phone, enable USB debugging, connect via USB, install a fresh build from the integrated source, and grant only the capability needed for each live check (Table~\ref{tab:demo_checks}) \cite{android_adb}. Record build SHA, Android version, settings, and observed results for each step.
+
+\begin{table}[t]
+\centering
+\caption{Device demonstration and acceptance checks.}
+\label{tab:demo_checks}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.9in} Y@{}}
+\toprule
+\textbf{Live step} & \textbf{Check on the phone} \\
+\midrule
+Priority Inbox & Send a clear schedule change and then an ambiguous follow-up. Inspect reasons and source action. Repeat with posting permission disabled. \\
+Hinglish keyboard & Select Attune as the input method, type synthetic mixed-language phrases, and compare manual corrections and suggestions. \\
+Smart Focus & Review a test timetable, observe the 60s warning and skip it. Allow a fresh eligible session and verify real DND and restoration. \\
+True Screen Time & Compare reading and eye-only look-away under a defined camera position. Deny access and verify the sensor estimate or unknown label. \\
+Ambient Volume & Compare quiet and steady noise, check that the ringer stays in range, and confirm ordinary controls remain after stopping. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Individual Team Contributions}
+Four members hold direct feature-branch commit attributions in the integrated history, while six members hold joint feature-ownership assignments documented in team materials (Table~\ref{tab:team}).
+
+\begin{table}[t]
+\centering
+\caption{Team member, contribution, and supporting evidence.}
+\label{tab:team}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.66in} Y L{0.82in}@{}}
+\toprule
+\textbf{Member} & \textbf{Individual contribution or assigned responsibility} & \textbf{Evidence basis} \\
+\midrule
+Aman & English/Hinglish ranking, learning, and uncertainty workstream. & Commit \texttt{fab2e2d} \\
+Prince & Priority Inbox delivery, encrypted history, open/reply/read actions, and notification guard behavior. & Commit \texttt{2f87c75} \\
+Riya & Joint owner of the Hinglish and code-switching keyboard workstream. & Team assignment \\
+Shreya & Joint owner of the Hinglish and code-switching keyboard workstream (and FL backend). & Team assignment \\
+Rahul & Joint owner of context-aware interruption and Smart Focus. & Team assignment \\
+Yash & Joint owner of context-aware interruption and Smart Focus. & Team assignment \\
+Tushar & Gaze calibration, uncertainty correction, sensor fallback, offline ML, UI, and release-path integration. & Commits \texttt{1e50ac3}, \texttt{9113079}, \texttt{4ee29bc} \\
+Rakesh & Screen-time accounting by app and hour integrated into the attention history. & Commit \texttt{f1b09ad} \\
+Omprakash & Joint owner of ambient-noise adaptive volume. & Team assignment \\
+Varshith & Joint owner of ambient-noise adaptive volume. & Team assignment \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\FloatBarrier
+\section{Discussion}
+
+\subsection{User, Target Customer, Buyer, and Funding}
+
+\begin{table}[t]
+\centering
+\caption{Who needs, uses, buys, or funds the proposal.}
+\label{tab:stakeholders}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.82in} Y@{}}
+\toprule
+\textbf{Question} & \textbf{Working answer and evidence needed} \\
+\midrule
+Who asked? & The project team raised the needs from its own experience. Interviews are a next source of evidence. \\
+Who needs and uses it? & Android students relying on class groups for timetable changes, vivas, assignments, and exams. \\
+Why would they adopt it? & Catch actionable changes between study sessions without repeatedly opening the chat. \\
+Who might buy it? & College student services or campus IT could support a department rollout if a pilot proves value. \\
+Who might fund it? & A campus innovation cell or incubator could lend phones, recruit volunteers, or support a small pilot. \\
+Who could license it later? & An Android handset maker or platform team could integrate a module after a technical pilot. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{First use case and adoption questions}
+A student mutes an active group while studying. The group posts a confirmed viva venue change, followed by an unclear reply. The student should see the clearly actionable update, understand why it was surfaced, and still open or respond in the original conversation. Key adoption questions before estimating willingness to pay include whether students grant notification access after reading the disclosure, whether repeated chat checks decrease, whether any needed message is ever hidden, and whether modules can be toggled independently.
+
+\subsection{Who to Pitch to First and Why}
+The most useful first pitch is to a faculty sponsor, class representative, and campus innovation cell together (Table~\ref{tab:pitch}). They can provide access to a consenting cohort and a small, repeatable demonstration without committing the institution to a campus-wide rollout.
+
+\begin{table}[t]
+\centering
+\caption{Pitch sequence, value proposition, and requested next step.}
+\label{tab:pitch}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.92in} Y@{}}
+\toprule
+\textbf{Pitch audience} & \textbf{Value proposition and concrete ask} \\
+\midrule
+Faculty sponsor and class rep & Introduce one class group and agree on synthetic venue, time, and cancellation cases; ask for volunteers. \\
+Campus innovation cell / incubator & Support a small trial through devices, coordination, or mentorship with a clear success measure. \\
+Student services or campus IT & Review pilot benefit, permissions, and support needs; consider an optional departmental deployment. \\
+Samsung Galaxy / One UI team & Explore one interruption-aware module using existing notifications and sensors; request a scoped review. \\
+Google Android / Pixel team & Explore how the student workflow fits existing notification or wellbeing controls; request platform feedback. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Samsung's public developer resources and Android's compatibility documentation can guide technical preparation, without implying any existing commercial relationship \cite{samsung_dev,aosp_compat}.
+
+\subsection{What to Sell or Integrate}
+Lead with Priority Inbox because a late class update is easy to demonstrate and measure. For a campus, sell the outcome of a supported, optional department rollout with clear permission guidance and a way to report wrong decisions. For a manufacturer, offer a scoped integration evaluation for one module with documented input/output boundaries, expected fallbacks, and baseline comparisons.
+
+\subsection{Limitations and Future Plans}
+The empathy material consists of team-derived scenarios without measuring population demand. Device models vary in available sensors, camera placement, notification handling, and app lifecycles. A voluntary campus pilot should compare identical synthetic scenarios under usual settings and Attune (with counterbalanced order), recording missed updates, unwanted alerts, repeated chat checks, and permission comprehension without collecting private content.
+
+\begin{table}[t]
+\centering
+\caption{Evidence-led pilot, consolidation, and licensing roadmap.}
+\label{tab:roadmap}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.85in} Y@{}}
+\toprule
+\textbf{Phase} & \textbf{Development and commercial question} \\
+\midrule
+1. Prove campus workflow & Lead with Priority Inbox; compare against usual settings and verify safe fallbacks. \\
+2. Consolidate capabilities & Build a common on-device context and privacy layer with shared consent and controls. \\
+3. Approach device partners & Engage product or partnership teams at Samsung or Google with pilot evidence and privacy bounds. \\
+4. Evaluate licensing & Offer an SDK or license a proven module before considering a bundled suite. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Pilot decision}
+Separate system reliability from user preference: an important update that disappears is a delivery issue even if users like the UI, whereas a technically reliable feature that is seldom enabled points to simpler onboarding or a narrower audience.
+
+\subsection{Questions for the End-Semester Review}
+\begin{itemize}[leftmargin=10pt,itemsep=2pt,topsep=2pt]
+  \item \textbf{Why choose this grey area?} Muting solves noise but can hide a room or time change in that same group; the consequence is concrete and testable during a class routine.
+  \item \textbf{Who asked for it?} The student team raised the need from everyday experience; Suyash and the five scenarios frame concrete frictions for a campus pilot to validate.
+  \item \textbf{What do existing tools already solve?} Android offers priorities, scheduled DND, and usage totals; Attune uses the newest message and live context while surfacing uncertainty.
+  \item \textbf{What did you try and what changed?} Vague updates now preserve the original notification, and gaze scoring moved from fixed thresholds to bilateral eye evidence, calibration, and unknown time.
+  \item \textbf{Why pitch one module first?} An exam reminder or venue change gives a buyer one task and one observable outcome before attempting broader OEM integration.
+  \item \textbf{What if permissions are denied or a signal is weak?} The app reports the missing capability, preserves ordinary delivery, and uses a labelled sensor estimate or unknown time.
+\end{itemize}
+
+\section{Conclusion}
+
+Attune's five features translate everyday phone frustrations into concrete Android system behaviors. The work moved from broad idea generation to a shared app with native actions, user choices, and fallbacks for weak or missing evidence. Software verification (540 Kotlin JUnit tests and 113 TypeScript/Vitest checks), an Android 15 emulator build, and an earlier device baseline establish specific capabilities while showing where plausible prototypes can misinterpret context. The next study should test whether students catch more important changes while checking less often, and whether they understand when the app acts or steps back.
+
+\begin{table}[t]
+\centering
+\caption{Reproducibility and submission inventory.}
+\label{tab:inventory}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{0.9in} Y@{}}
+\toprule
+\textbf{Artifact} & \textbf{Location and use} \\
+\midrule
+Source revision & Integrated Android source at \texttt{4ee29bc} / \texttt{b5f3ecc}. \\
+Build and USB demo & Mobile build guide and device demonstration checklist in Table~\ref{tab:demo_checks}. \\
+Presentation folder & Five Design Thinking stages, brainstorming \& contributions, Canva context brief, and PNG diagrams. \\
+Verification records & Kotlin JUnit reports, Vitest contract tests, notification CPU evaluation, and historical gaze baseline. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Data, artifact availability, and funding}
+Raw personal notification text, audio, video, and keyboard content are outside the submitted evidence. No external funding, campus purchase, or OEM partnership is documented; the funding and commercialization sections state proposed routes.
+
+\FloatBarrier
+\bibliographystyle{plain}
+\begin{thebibliography}{99}
+\scriptsize
+\bibitem{aguilar2020} G.~Aguilar et al., ``LinCE: A Centralized Benchmark for Linguistic Code-switching Evaluation,'' \textit{LREC}, 2020.
+\bibitem{ai4bharat} AI4Bharat, ``IndicXlit: Candidate Transliteration Resource,'' GitHub (planned seed; not bundled).
+\bibitem{amershi2019} S.~Amershi et al., ``Guidelines for Human-AI Interaction,'' \textit{Proc. ACM CHI}, 2019.
+\bibitem{android_dnd} Android Developers, ``NotificationManager: Channels, Interruption Policy, and DND Interface.''
+\bibitem{android_notif_listener} Android Developers, ``NotificationListenerService: Native Notification Input and Lifecycle.''
+\bibitem{android_ime} Android Developers, ``InputMethodService: Native System Keyboard Framework.''
+\bibitem{android_usagestats} Android Developers, ``UsageStatsManager: Usage Access and Foreground Activity Baseline.''
+\bibitem{android_audio} Android Developers, ``AudioManager: Ring Volume and Audio System Controls.''
+\bibitem{android_fgs} Android Developers, ``Foreground Service Types: Camera and Microphone Boundaries.''
+\bibitem{android_sensors} Android Developers, ``Motion Sensors: Gravity, Accelerometer, and Gyroscope.''
+\bibitem{android_keystore} Android Developers, ``Android Keystore System: Local Key Protection Foundation.''
+\bibitem{android_alarms} Android Developers, ``Schedule Alarms: Alarm Behavior in Native Focus Scheduling.''
+\bibitem{android_adb} Android Developers, ``Run Apps on a Hardware Device: USB Debugging and Deployment.''
+\bibitem{android_notif_perm} Android Developers, ``Notification Runtime Permission: Android Posting Gate.''
+\bibitem{android_camera2} Android Developers, ``Camera2 Overview: Native Image Capture and Lifecycle.''
+\bibitem{aosp_compat} Android Open Source Project, ``Android Compatibility Program Overview.''
+\bibitem{anysoftkeyboard} AnySoftKeyboard Maintainers, ``AnySoftKeyboard,'' GitHub.
+\bibitem{florisboard} FlorisBoard Maintainers, ``FlorisBoard,'' GitHub.
+\bibitem{flower_labs} Flower Labs, ``Flower: Federated Learning Framework,'' GitHub.
+\bibitem{mediapipe_face} Google AI Edge, ``MediaPipe Face Landmarker (Tasks Vision 0.10.26).''
+\bibitem{gboard_help} Google Gboard Help, ``Type in a Different Language.''
+\bibitem{digital_wellbeing} Google Android Help, ``Manage Time with Digital Wellbeing.''
+\bibitem{mlkit_ocr} Google ML Kit, ``Recognize Text in Images on Android.''
+\bibitem{mlkit_terms} Google ML Kit, ``Terms and Privacy.''
+\bibitem{pixel_adaptive} Google Pixel Help, ``Adaptive Sound on Pixel.''
+\bibitem{heliboard} HeliBoard Maintainers, ``HeliBoard,'' GitHub.
+\bibitem{hf_tokenizers} Hugging Face, ``Tokenizers v0.23.2: WordPiece Reference.''
+\bibitem{madhani2023} Y.~Madhani et al., ``Aksharantar: Open Indic-language Transliteration Datasets,'' \textit{Findings of EMNLP}, 2023.
+\bibitem{mcmahan2017} B.~McMahan et al., ``Communication-Efficient Learning of Deep Networks from Decentralized Data,'' \textit{AISTATS (PMLR 54)}, pp.~1273--1282, 2017.
+\bibitem{onnxruntime} ONNX Runtime, ``Deploy on Mobile (v1.23.2).''
+\bibitem{pielot2014} M.~Pielot, K.~Church, and R.~de Oliveira, ``An In-Situ Study of Mobile Phone Notifications,'' \textit{Proc. MobileHCI}, 2014.
+\bibitem{samsung_dev} Samsung Developer, ``Support and Compatibility Documentation.''
+\bibitem{sentence_transformers} Sentence Transformers, ``distiluse-base-multilingual-cased-v2 (int8 export).''
+\bibitem{dschool} Stanford d.school, ``Design Thinking Bootleg: Empathize, Define, Ideate, Prototype, and Test.''
+\bibitem{yamnet} TensorFlow Models Maintainers, ``YAMNet: Audio Environment Classification Reference.''
+\end{thebibliography}
+
+\end{document}
