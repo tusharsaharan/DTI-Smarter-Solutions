@@ -97,7 +97,8 @@ data class NotificationRecord(
     "baseScore" to baseScore,
     "score" to score,
     "confidence" to confidence,
-    "uncertain" to (confidence < NotificationScorer.MIN_CONFIDENCE_TO_HOLD),
+    // A normal-message verdict is a decision (left in place on purpose); confidence stays visible.
+    "uncertain" to (adaptationReason in setOf("meaning_uncertain_preserve_original", "uncertain_left_in_place")),
     "reasonCodes" to reasonCodes,
     "explanation" to explanation.map { mapOf("code" to it.code, "label" to it.label, "points" to it.points) },
     "feedback" to feedback.name,

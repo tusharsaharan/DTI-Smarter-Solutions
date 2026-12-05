@@ -129,7 +129,7 @@ class NotificationEngine private constructor(private val context: Context) {
         confidence = score.confidence,
         isProtectedCategory = notification.isProtectedCategory() ||
           notification.visibility == Notification.VISIBILITY_SECRET,
-        interpretationCertain = !meaning.abstain && body.isNotBlank()
+        interpretationCertain = body.isNotBlank() && (!meaning.abstain || LexicalFallback.decisive(body))
       )
     )
     if (decision.action == NotificationAdaptationAction.REPOST_ATTUNE &&
@@ -138,8 +138,14 @@ class NotificationEngine private constructor(private val context: Context) {
       decision = NotificationAdaptationDecision(NotificationAdaptationAction.KEEP_ORIGINAL, "priority_channel_blocked")
     }
 
-    // A latest-message decision cannot safely replace an entire unread bundle.
-    if (parsed.messages.count { !it.isFromUser } > 1) decision = keep("unhandled_bundled_messages")
+    // A latest-message decision cannot safely *replace* an entire unread bundle: holding it would
+    // hide the older unread messages. An important latest message still alerts, but the source
+    // notification (with every unread message) stays where it is.
+    val bundled = parsed.messages.count { !it.isFromUser } > 1
+    if (bundled && decision.action == NotificationAdaptationAction.CANCEL_TO_DIGEST) decision = keep("unhandled_bundled_messages")
+    // Every message gets a clear verdict. A message that is neither clearly important nor clearly
+    // noise is a normal message: it stays exactly where the source app put it (never hidden).
+    if (body.isNotBlank() && decision.reasonCode in NORMAL_MESSAGE_REASONS) decision = keep(NORMAL_MESSAGE)
     val text = parsed.displayText
     val messageAt = latestMessage?.timestampMs
     fun entry(verdict: InboxVerdict) = InboxEntry(
@@ -180,7 +186,8 @@ class NotificationEngine private constructor(private val context: Context) {
             inbox.remove(candidate.id)
             keep("attune_repost_unavailable")
           }
-          !source.cancelSource(sbn.key) -> {
+          // Bundles keep their source notification; single messages move into Attune's alert.
+          !bundled && !source.cancelSource(sbn.key) -> {
             cancelPriority(candidate.notificationId)
             inbox.remove(candidate.id)
             keep("source_changed")
@@ -928,6 +935,9 @@ class NotificationEngine private constructor(private val context: Context) {
   }.getOrDefault(false)
 
   companion object {
+    /** Verdict for a message that is neither clearly important nor clearly noise. */
+    const val NORMAL_MESSAGE = "normal_message"
+    private val NORMAL_MESSAGE_REASONS = setOf("meaning_uncertain_preserve_original", "uncertain_left_in_place", "within_priority_band")
     const val EXTRA_MARKER = "app.attune.attunenative.notification.ATTUNE_REPOST"
     const val EXTRA_ENTRY_ID = "app.attune.attunenative.notification.ENTRY_ID"
     const val EXTRA_NOTIFICATION_ID = "app.attune.attunenative.notification.NOTIFICATION_ID"

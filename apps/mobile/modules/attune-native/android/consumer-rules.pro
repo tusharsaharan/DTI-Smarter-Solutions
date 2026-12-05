@@ -44,3 +44,9 @@
 -keep class app.attune.attunenative.notification.SenderTier { *; }
 -keep class app.attune.attunenative.notification.ExplanationLine { <fields>; }
 -keep class app.attune.attunenative.notification.ScoreComponents { <fields>; }
+
+# ONNX Runtime's JNI layer finds its Java classes, constructors and fields by name
+# (TensorInfo, OnnxTensor, OrtSession...). R8 renaming them crashes inference with a native
+# abort in convertToTensorInfo as soon as the notification meaning model runs.
+-keep class ai.onnxruntime.** { *; }
+-keepclasseswithmembernames class ai.onnxruntime.** { native <methods>; }

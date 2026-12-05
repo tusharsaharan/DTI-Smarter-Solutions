@@ -181,7 +181,10 @@ class NotificationScorer {
       confirmed == NotificationIntent.ACTION_REQUIRED -> 42
       else -> 0
     }
-    val understood = if (confirmed == null || text.length > 4_096) MessageUnderstanding.EMPTY else {
+    // When the meaning check abstains, the English/Hinglish analyzer may still settle a clear case
+    // (exam/cancellation/deadline/urgency, or obvious noise). Anything less decisive stays empty.
+    val fallback = confirmed == null && text.length <= 4_096 && LexicalFallback.decisive(text)
+    val understood = if (fallback) MessageAnalyzer.analyze(text) else if (confirmed == null || text.length > 4_096) MessageUnderstanding.EMPTY else {
       val cues = MessageAnalyzer.analyze(text).signals
       MessageUnderstanding.fromCodes(cues.filter {
         when {
@@ -199,7 +202,12 @@ class NotificationScorer {
     }
     val input = RankingInput(understood, tier, personal, if (strong && rule == ChatRule.QUIET) ChatRule.AUTO else rule, app)
     val score = score(input)
-    return score.copy(confidence = if (confirmed == null) 0.0 else maxOf(score.confidence, meaning.confidence.toDouble()))
+    val confidence = when {
+      fallback -> score.confidence
+      confirmed == null -> 0.0
+      else -> maxOf(score.confidence, meaning.confidence.toDouble())
+    }
+    return score.copy(confidence = confidence)
       .withGuardedFloor(floor, adjustment, meaning.reasonCodes)
   }
 
@@ -351,4 +359,24 @@ object UrgencyDetector {
   fun detect(text: CharSequence?): UrgencySignals = CollegeNotificationContext.refine(
     text?.toString().orEmpty(), NotificationMeaningAnalyzer.analyze(text)
   ).urgency
+}
+
+/**
+ * Settles clear messages when the meaning check abstains. Decisive means either a strong
+ * student-critical signal (exam, cancellation, timing/venue change, deadline, explicit urgency,
+ * call request) or unambiguous noise (promotion, social activity, memes, greetings) with no
+ * positive signal. Everything else stays "unsure" and is left where the source app put it.
+ */
+object LexicalFallback {
+  fun decisive(text: String): Boolean {
+    val understanding = MessageAnalyzer.analyze(text)
+    val strongPositive = understanding.signals.any { it.strong }
+    // A bare greeting ("hi", "hello") often starts a real 1:1 conversation, so on its own it is
+    // not treated as noise; greetings count only alongside memes, promotions or social activity.
+    val clearNoise = understanding.signals.isNotEmpty() &&
+      understanding.signals.none { it.isPositive } &&
+      understanding.signals != setOf(MessageSignal.GREETING) &&
+      understanding.evidence >= 0.6
+    return strongPositive || clearNoise
+  }
 }
