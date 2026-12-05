@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Alert, Linking, TextInput, View } from 'react-native';
-import { Check, CheckCheck, ChevronDown, ExternalLink, Inbox, Info, Reply, Send, Trash, TriangleAlert, X } from 'lucide-react-native';
-import { control, layout, palette, radius, space, useTheme } from '@/theme';
+import { Check, CheckCheck, ChevronDown, ExternalLink, Inbox, Info, Reply, Search, Send, Trash, TriangleAlert, X } from 'lucide-react-native';
+import { control, layout, radius, space, type, useTheme } from '@/theme';
 import { Card, Chip, EmptyState, PressableScale, PrivacyCard, Reveal, Screen, SectionHeader, Text } from '@/ui';
 import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
 import { setState, useAttune } from '@/state/store';
@@ -33,6 +33,7 @@ const KEEP_REASON: Record<string, string> = {
   priority_channel_blocked: 'Looked important, but the Priority channel is blocked in settings.',
   attune_post_permission_unavailable: 'Attune is not allowed to post notifications.',
   inbox_storage_unavailable: 'Secure storage was unavailable, so Attune did not take it out of the shade.',
+  unhandled_bundled_messages: 'Multiple unread messages were already bundled in this chat, so Attune left them together in the app.',
   you_replied: 'You already replied in the chat.',
 };
 
@@ -59,6 +60,8 @@ export default function NotifyScreen() {
   const access = useAttune((s) => s.permissions.notificationAccess);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [peopleQuery, setPeopleQuery] = useState('');
+  const [peopleFilter, setPeopleFilter] = useState<'all' | 'always_priority' | 'quiet'>('all');
   const native = getAttuneNative();
 
   const priority = useMemo(() => items.filter((n) => n.verdict === 'priority' && n.state === 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
@@ -69,6 +72,26 @@ export default function NotifyScreen() {
     items.filter((n) => n.verdict === 'digest' && n.state === 'active').forEach((n) => m.set(n.app, [...(m.get(n.app) ?? []), n]));
     return [...m.entries()].sort((x, y) => y[1].length - x[1].length);
   }, [items]);
+
+  const filteredPeople = useMemo(() => {
+    const q = peopleQuery.trim().toLowerCase();
+    return people.filter((p) => {
+      if (peopleFilter !== 'all' && p.rule !== peopleFilter) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || (p.app?.toLowerCase().includes(q) ?? false);
+    });
+  }, [people, peopleFilter, peopleQuery]);
+
+  const clearGroup = async (list: RankedNotification[]) => {
+    if (!native || list.length === 0) return;
+    haptic.warn();
+    const results = await Promise.all(list.map((n) => native.deleteNotificationRecord(n.id).catch(() => false)));
+    const removedIds = new Set(list.filter((_, idx) => results[idx]).map((n) => n.id));
+    if (removedIds.size > 0) {
+      setState((s) => ({ notifications: s.notifications.filter((item) => !removedIds.has(item.id)) }));
+    }
+    void refreshNotifications();
+  };
 
   const note = (id: string, text: string) => setNotes((p) => ({ ...p, [id]: text }));
 
@@ -213,6 +236,13 @@ export default function NotifyScreen() {
                 </PressableScale>
                 {isOpen && (
                   <View style={{ gap: space[5], paddingBottom: space[4] }}>
+                    {list.length > 1 && (
+                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+                        <PressableScale onPress={() => clearGroup(list)} hitSlop={control.hitSlop} accessibilityLabel={`Clear all ${list.length} held from ${appDisplayName(app)}`}>
+                          <Text variant="caption" tone="secondary">Clear all ({list.length})</Text>
+                        </PressableScale>
+                      </View>
+                    )}
                     {list.map((n) => (
                       <CompactMessage key={n.id} n={n} note={notes[n.id]} onOpen={() => open(n)} onImportant={() => feedback(n, true)} onDelete={() => remove(n)} />
                     ))}
@@ -310,12 +340,58 @@ export default function NotifyScreen() {
       <SectionHeader title="Chats and people" />
       <Card>
         {people.length === 0 ? (
-          <EmptyState icon={<Info size={22} color={a.text} strokeWidth={1.9} />} title="No chats seen yet" body="Each chat appears here after its first message. Tag it and set a rule; Attune never guesses who is family." />
+          <EmptyState icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />} title="No chats seen yet" body="Each chat appears here after its first message. Tag it and set a rule; Attune never guesses who is family." />
         ) : (
-          <View style={{ gap: space[5] }}>
-            {people.slice(0, 30).map((p) => (
-              <PersonRow key={p.key} person={p} />
-            ))}
+          <View style={{ gap: space[4] }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: space[2],
+                minHeight: control.touchTarget,
+                paddingHorizontal: space[3],
+                borderRadius: radius.md,
+                backgroundColor: c.surfaceRaised,
+                borderWidth: control.hairline,
+                borderColor: c.border,
+              }}
+            >
+              <Search size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
+              <TextInput
+                value={peopleQuery}
+                onChangeText={setPeopleQuery}
+                placeholder="Search chats or people"
+                placeholderTextColor={c.textTertiary}
+                accessibilityLabel="Search chats or people"
+                style={{ flex: 1, fontSize: type.callout.fontSize, color: c.text, paddingVertical: space[2] }}
+              />
+              {peopleQuery.length > 0 && (
+                <PressableScale onPress={() => setPeopleQuery('')} hitSlop={control.hitSlop} accessibilityLabel="Clear search">
+                  <X size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
+                </PressableScale>
+              )}
+            </View>
+            <ChoiceRow
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'always_priority', label: 'Always priority' },
+                { value: 'quiet', label: 'Quiet' },
+              ]}
+              value={peopleFilter}
+              onChange={setPeopleFilter}
+              accent={a.text}
+              soft={a.soft}
+              border={c.border}
+            />
+            {filteredPeople.length === 0 ? (
+              <Text variant="callout" tone="tertiary">No matching chats.</Text>
+            ) : (
+              <View style={{ gap: space[5], marginTop: space[1] }}>
+                {filteredPeople.slice(0, 30).map((p) => (
+                  <PersonRow key={p.key} person={p} />
+                ))}
+              </View>
+            )}
           </View>
         )}
       </Card>
@@ -457,9 +533,9 @@ function MessageCard({
       <View
         accessible
         accessibilityLabel={`Priority score ${Math.round(n.score * 100)} of 100`}
-        style={{ height: 3, borderRadius: 2, backgroundColor: c.surfacePressed, marginTop: space[4], overflow: 'hidden' }}
+        style={{ height: control.chart.hourly.emptyHeight, borderRadius: radius.xs, backgroundColor: c.surfacePressed, marginTop: space[4], overflow: 'hidden' }}
       >
-        <View style={{ width: `${Math.round(n.score * 100)}%`, height: 3, backgroundColor: a.base }} />
+        <View style={{ width: `${Math.round(n.score * 100)}%`, height: control.chart.hourly.emptyHeight, backgroundColor: a.base }} />
       </View>
       <WhyList n={n} />
 
@@ -468,7 +544,9 @@ function MessageCard({
         {n.canReply && (
           <SmallButton label="Reply" icon={<Reply size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={() => setReplying((v) => !v)} />
         )}
-        <SmallButton label="Mark read" icon={<CheckCheck size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={onMarkRead} />
+        {n.canMarkRead && (
+          <SmallButton label="Mark read" icon={<CheckCheck size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={onMarkRead} />
+        )}
         <PressableScale onPress={onDelete} accessibilityLabel="Delete from Attune" hitSlop={8} style={{ height: 34, justifyContent: 'center', paddingHorizontal: space[2] }}>
           <Trash size={16} color={c.textTertiary} strokeWidth={1.9} />
         </PressableScale>
@@ -483,15 +561,15 @@ function MessageCard({
             placeholderTextColor={c.textTertiary}
             multiline
             accessibilityLabel="Reply text"
-            style={{ flex: 1, minHeight: 44, maxHeight: 120, paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radius.md, backgroundColor: c.surfaceRaised, color: c.text, fontSize: 16 }}
+            style={{ flex: 1, minHeight: control.touchTarget, maxHeight: space[11] + space[8], paddingHorizontal: space[3], paddingVertical: space[2], borderRadius: radius.md, backgroundColor: c.surfaceRaised, color: c.text, fontSize: type.body.fontSize }}
           />
           <PressableScale
             onPress={send}
             disabled={sending || !draft.trim()}
             accessibilityLabel="Send reply"
-            style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: a.base, opacity: sending || !draft.trim() ? 0.4 : 1 }}
+            style={{ width: control.touchTarget, height: control.touchTarget, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: a.base, opacity: sending || !draft.trim() ? 0.4 : 1 }}
           >
-            <Send size={18} color={palette.ink[950]} strokeWidth={2} />
+            <Send size={control.iconSmall} color={c.textInverse} strokeWidth={control.stroke} />
           </PressableScale>
         </View>
       )}
@@ -667,11 +745,11 @@ function ChoiceRow<T extends string>({
             accessibilityLabel={option.label}
             style={{
               paddingHorizontal: space[3],
-              height: 30,
+              minHeight: space[8],
               justifyContent: 'center',
               borderRadius: radius.pill,
               backgroundColor: selected ? soft : 'transparent',
-              borderWidth: 1,
+              borderWidth: control.hairline,
               borderColor: selected ? soft : border,
             }}
           >
@@ -689,7 +767,7 @@ function SmallButton({ label, icon, onPress, fg, bg }: { label: string; icon?: R
       onPress={onPress}
       haptics={false}
       accessibilityLabel={label}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: space[1] + 2, height: 34, paddingHorizontal: space[3] + 2, borderRadius: radius.pill, backgroundColor: bg }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: space[1] + 2, minHeight: space[8] + space[1], paddingHorizontal: space[3] + 2, borderRadius: radius.pill, backgroundColor: bg }}
     >
       {icon}
       <Text variant="calloutMedium" color={fg} style={{ flexShrink: 1 }}>
