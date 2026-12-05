@@ -65,8 +65,10 @@ export default function NotifyScreen() {
   const [peopleFilter, setPeopleFilter] = useState<'all' | 'always_priority' | 'quiet'>('all');
   const native = getAttuneNative();
 
-  const priority = useMemo(() => items.filter((n) => n.verdict === 'priority' && n.state === 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
-  const kept = useMemo(() => items.filter((n) => n.verdict === 'original' && n.state === 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
+  // Highest priority first; equal scores fall back to newest first.
+  const byPriority = (x: RankedNotification, y: RankedNotification) => y.score - x.score || y.postedAt - x.postedAt;
+  const priority = useMemo(() => items.filter((n) => n.verdict === 'priority' && n.state === 'active').sort(byPriority), [items]);
+  const kept = useMemo(() => items.filter((n) => n.verdict === 'original' && n.state === 'active').sort(byPriority), [items]);
   const handled = useMemo(() => items.filter((n) => n.verdict !== 'original' && n.state !== 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
   const groups = useMemo(() => {
     const m = new Map<string, RankedNotification[]>();
