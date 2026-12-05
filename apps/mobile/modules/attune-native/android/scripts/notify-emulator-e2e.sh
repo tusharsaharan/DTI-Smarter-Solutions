@@ -8,7 +8,12 @@ LISTENER="$APP/app.attune.attunenative.notification.AttuneNotificationListenerSe
 PASS=0
 FAIL=0
 DUMP_FILE=$(mktemp)
-trap 'rm -f "$DUMP_FILE"' EXIT
+cleanup() {
+  rm -f "$DUMP_FILE"
+  adb shell dumpsys deviceidle unforce >/dev/null 2>&1 || true
+  adb shell am set-standby-bucket "$APP" active >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 pass() { echo "[PASS] $1"; PASS=$((PASS + 1)); }
 fail() { echo "[FAIL] $1"; FAIL=$((FAIL + 1)); }
@@ -25,6 +30,8 @@ refresh_dump() {
 ensure_setup() {
   adb shell cmd notification allow_listener "$LISTENER" >/dev/null
   adb shell pm grant "$APP" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
+  adb shell appops set "$APP" GET_USAGE_STATS allow 2>/dev/null || true
+  adb shell cmd notification allow_dnd "$APP" 2>/dev/null || true
   sleep 2
   refresh_dump
   if grep -A15 "Live notification listeners" "$DUMP_FILE" | grep -qi "$APP"; then
@@ -103,12 +110,31 @@ test_process_restart_recovery() {
   fi
 }
 
+test_doze_and_standby_resilience() {
+  adb shell dumpsys deviceidle force-idle >/dev/null 2>&1 || true
+  adb shell am set-standby-bucket "$APP" rare >/dev/null 2>&1 || true
+  local tag="e2e-doze-$$"
+  post_msg "$tag" "Deals" "Shop" "Flash sale ends tonight, buy now"
+  sleep 3
+  refresh_dump
+  if grep -q "pkg=com.android.shell.*tag=$tag" "$DUMP_FILE"; then
+    fail "Notification $tag was not processed under Doze + rare standby bucket"
+  elif ! grep -q "pkg=$APP.*tag=attune-digest" "$DUMP_FILE"; then
+    fail "Attune digest missing after Doze + rare standby bucket test"
+  else
+    pass "Listener processed and held promo under Doze + rare standby bucket"
+  fi
+  adb shell dumpsys deviceidle unforce >/dev/null 2>&1 || true
+  adb shell am set-standby-bucket "$APP" active >/dev/null 2>&1 || true
+}
+
 echo "=== Priority Inbox Emulator E2E Suite ==="
 ensure_setup
 test_priority_fallback_without_content_intent
 test_held_digest
 test_ambiguous_kept
 test_process_restart_recovery
+test_doze_and_standby_resilience
 
 echo "=== Summary: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

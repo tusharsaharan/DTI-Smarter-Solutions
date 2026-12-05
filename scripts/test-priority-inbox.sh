@@ -69,6 +69,8 @@ section "2/4 Kotlin JVM Unit Tests (Priority Inbox)"
 
 section "3/4 Android Instrumented Tests (Real Android Environment)"
 ensure_device
+adb shell cmd notification allow_listener "app.attune.phone/app.attune.attunenative.notification.AttuneNotificationListenerService" >/dev/null 2>&1 || true
+adb shell pm grant app.attune.phone android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 (
   cd "$ANDROID_DIR"
   ./gradlew :attune-native:connectedDebugAndroidTest --console=plain
