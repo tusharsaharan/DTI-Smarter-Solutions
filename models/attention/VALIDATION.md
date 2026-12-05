@@ -1,5 +1,11 @@
 # Camera attention engineering validation
 
+## Guided phone follow-up
+
+- On the updated uncalibrated build, the return-to-center phase yielded 11 attended samples out of 11. Both lateral phases included uncertain readings and some false attended readings. Cue timing and sampling do not establish general accuracy.
+- Two guided calibration attempts stopped after the bottom-right target with `position_unstable` and saved no profile. That reason covers several fit limits, so it does not identify the exact failing measurement.
+- The follow-up allows a wider bounded range for expression features across screen targets and retains the separate reading and three look-away checks before saving. For a calibrated lateral away estimate, both irises must cross the checked screen envelope and both eyes' expression evidence must agree.
+
 Date: 2026-11-04. Owner: Tushar Saharan. Baseline: `gaze-heuristic-2`.
 Current source: `gaze-heuristic-4` with optional personal calibration.
 

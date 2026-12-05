@@ -72,6 +72,22 @@ class PersonalGazeProfileTest {
     assertEquals(AttentionLabel.UNKNOWN, p.classify(f.copy(left = EyeGaze(.7f, .12f, .25f))).label)
   }
 
+  @Test fun lateralAwayCanHaveUnequalIrisShiftsButBothMustLeaveTheScreenEnvelope() {
+    val p = profile()
+    val baseline = readingFrame()
+    for (sign in listOf(-1f, 1f)) {
+      val away = baseline.copy(
+        left = baseline.left!!.copy(x = p.centers[0] + sign * 1.15f * p.radii[0]),
+        right = baseline.right!!.copy(x = p.centers[2] + sign * 1.50f * p.radii[2]),
+        leftDirection = baseline.leftDirection!!.copy(x = p.centers[4] + sign * 1.9f * p.radii[4]),
+        rightDirection = baseline.rightDirection!!.copy(x = p.centers[6] + sign * 1.9f * p.radii[6])
+      )
+      assertEquals(AttentionLabel.PASSIVE, p.classify(away).label)
+      assertEquals(AttentionLabel.UNKNOWN, p.classify(away.copy(left = baseline.left)).label)
+      assertEquals(AttentionLabel.UNKNOWN, p.classify(away.copy(rightDirection = baseline.rightDirection)).label)
+    }
+  }
+
   @Test fun opposingEyesInsideIndependentRangesStillAbstainRelativeToPersonalVergence() {
     val f = readingFrame()
     val contradictory = f.copy(left = f.left!!.copy(x = f.left.x + .09f), right = f.right!!.copy(x = f.right.x - .09f),
@@ -102,6 +118,16 @@ class PersonalGazeProfileTest {
     assertNull(PersonalGazeProfile.fit(screenTargets().map { frames -> frames.mapIndexed { i, f -> f.copy(yaw = if (i % 2 == 0) .5f else -.5f) } }, "front", 1000))
     val moved = screenTargets().toMutableList().apply { this[4] = this[4].map { it.copy(pitch = .55f) } }
     assertNull(PersonalGazeProfile.fit(moved, "front", 1000))
+  }
+
+  @Test fun fitAllowsWideExpressionRangeAcrossStableScreenCorners() {
+    val targets = screenTargets().mapIndexed { i, batch ->
+      val x = if (i == 0) 0f else if (i % 2 == 0) .51f else -.51f
+      batch.map { it.copy(leftDirection = EyeDirection(x, .65f), rightDirection = EyeDirection(x, .65f)) }
+    }
+    val p = PersonalGazeProfile.fit(targets, "front:270", 1000L)!!
+    assertTrue(p.valid(1000L))
+    for (frame in targets.flatten()) assertEquals(AttentionLabel.ATTENDED, p.classify(frame).label)
   }
 
   @Test fun corruptExpiredAndFutureProfilesAreRejected() {

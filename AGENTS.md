@@ -23,6 +23,9 @@ Everything sensitive runs **on-device**; no raw text/audio/video leaves the phon
 Minimize token usage wherever it does not reduce the quality of the finished result. Correctness, security, privacy, native Android behavior, design quality, meaningful tests, and required verification take priority over token savings. There is no fixed token cap; use the reasoning and implementation capability the task needs.
 
 **Token efficiency**
+- Read the smallest relevant code span and cap tool output by default. Show counts, failures and changed paths before requesting full logs.
+- During builds and device trials, use bounded waits and summarize results once. Send progress updates when the result changes or the user needs to act.
+- For device debugging, capture a labeled baseline before rebuilding. Replay the relevant cases in focused tests before packaging another APK. Keep raw samples out of chat and report only the counts and decision reasons needed to guide the fix.
 - Search with scoped `rg` queries first, then read only relevant files and line ranges. Skip generated files, dependency trees, build output, binary payloads, and lockfile contents unless needed.
 - Batch independent searches and reads. Reuse verified facts and existing tool results; do not reread unchanged files or repeat passing checks without a reason.
 - Keep plans, updates, tool output, and final reports concise. Summarize findings and failures instead of pasting logs or repeating the task.

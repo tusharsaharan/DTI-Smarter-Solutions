@@ -43,6 +43,82 @@ class GazeClassifierTest {
     }
   }
 
+  @Test fun nearScreenReadingCanCombineVergenceAndDownwardExpression() {
+    val reading = neutral().copy(left = EyeGaze(-.11f, -.05f, .22f), right = EyeGaze(.12f, -.04f, .23f))
+      .withDirections(EyeDirection(-.12f, .72f), EyeDirection(.13f, .68f))
+    val classifier = GazeClassifier()
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(reading, 0).label)
+    assertEquals(AttentionLabel.ATTENDED, classifier.classify(reading, 500).label)
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(away(), 1000).label)
+    assertEquals(AttentionLabel.PASSIVE, classifier.classify(away(), 1500).label)
+
+    val displaced = reading.copy(left = reading.left!!.copy(x = -.22f))
+    val verticalConflict = reading.withDirections(EyeDirection(-.12f, .72f), EyeDirection(.13f, -.68f))
+    val horizontalConflict = reading.withDirections(EyeDirection(.11f, .72f), EyeDirection(.13f, .68f))
+    for (frame in listOf(displaced, verticalConflict, horizontalConflict)) {
+      assertEquals(AttentionLabel.UNKNOWN, stabilize(GazeClassifier(), frame, 0).label)
+    }
+  }
+
+  @Test fun symmetricIrisOffsetsAtTheSameHeightCanSupportScreenReading() {
+    val reading = neutral().copy(left = EyeGaze(.11f, -.10f, .28f), right = EyeGaze(-.09f, -.13f, .31f), pitch = .48f)
+      .withDirections(EyeDirection(.19f, -.02f), EyeDirection(.16f, -.01f))
+    val classifier = GazeClassifier()
+    assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, reading, 0).label)
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(away(), 1000).label)
+    assertEquals(AttentionLabel.PASSIVE, classifier.classify(away(), 1500).label)
+    for (frame in listOf(
+      reading.copy(left = reading.left!!.copy(x = .22f)),
+      reading.copy(right = reading.right!!.copy(y = -.04f)),
+      reading.withDirections(EyeDirection(.4f, 0f))
+    )) {
+      assertEquals(AttentionLabel.UNKNOWN, stabilize(GazeClassifier(), frame, 0).label)
+    }
+  }
+
+  @Test fun centeredIrisesWithMatchingDownwardExpressionsCanRecoverDeviceReading() {
+    val readings = listOf(
+      Triple(EyeGaze(.11f, -.06f, .25f), EyeGaze(-.06f, -.08f, .25f), EyeDirection(.20f, .43f)),
+      Triple(EyeGaze(.17f, -.08f, .25f), EyeGaze(-.02f, -.10f, .25f), EyeDirection(.32f, .33f)),
+      Triple(EyeGaze(.13f, -.11f, .25f), EyeGaze(-.05f, -.13f, .25f), EyeDirection(.21f, .19f))
+    )
+    for ((left, right, direction) in readings) {
+      val reading = neutral().copy(left = left, right = right).withDirections(direction)
+      val classifier = GazeClassifier()
+      assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, reading, 0).label)
+      assertEquals(AttentionLabel.UNKNOWN, classifier.classify(away(), 1000).label)
+      assertEquals(AttentionLabel.PASSIVE, classifier.classify(away(), 1500).label)
+      assertEquals(AttentionLabel.UNKNOWN, stabilize(GazeClassifier(), reading.withDirections(EyeDirection(.55f, .2f)), 0).label)
+    }
+  }
+
+  @Test fun liveReadingAndLeftwardShiftProduceDifferentStableLabels() {
+    val reading = neutral().copy(left = EyeGaze(.21f, -.07f, .25f), right = EyeGaze(-.05f, -.09f, .25f),
+      yaw = 0f, pitch = .39f).withDirections(EyeDirection(.25f, .17f), EyeDirection(.24f, .19f))
+    val lookingLeft = neutral().copy(left = EyeGaze(-.18f, -.25f, .25f), right = EyeGaze(-.39f, -.27f, .25f),
+      yaw = -.27f, pitch = .28f).withDirections(EyeDirection(-.20f, -.11f), EyeDirection(-.22f, -.11f))
+    val classifier = GazeClassifier()
+    assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, reading, 0).label)
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(lookingLeft, 1000).label)
+    assertEquals(AttentionLabel.PASSIVE, classifier.classify(lookingLeft, 1500).label)
+    assertEquals(AttentionLabel.UNKNOWN, stabilize(GazeClassifier(),
+      lookingLeft.withDirections(EyeDirection(.20f, -.11f)), 0).label)
+  }
+
+  @Test fun guidedReadingAndLargeEyeOnlyShiftSeparateAtTheSameHeadPose() {
+    val reading = neutral().copy(left = EyeGaze(.16f, -.07f, .27f), right = EyeGaze(.01f, -.06f, .27f),
+      yaw = -.09f, pitch = .34f).withDirections(EyeDirection(.45f, .38f), EyeDirection(.46f, .36f))
+    val away = reading.copy(left = EyeGaze(.31f, -.04f, .27f), right = EyeGaze(.12f, -.05f, .27f))
+      .withDirections(EyeDirection(.69f, .37f), EyeDirection(.71f, .35f))
+    val ambiguous = reading.copy(left = EyeGaze(.18f, -.10f, .27f), right = EyeGaze(-.06f, -.10f, .27f))
+      .withDirections(EyeDirection(.33f, .19f), EyeDirection(.34f, .22f))
+    val classifier = GazeClassifier()
+    assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, reading, 0).label)
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(ambiguous, 1000).label)
+    assertEquals(AttentionLabel.PASSIVE, stabilize(classifier, away, 1500).label)
+    assertEquals(AttentionLabel.ATTENDED, stabilize(classifier, reading, 2500).label)
+  }
+
   @Test fun knownDirectionStrengthVariesWithActualVisibilityBoundaryAndAgreement() {
     val clear = neutral()
     val nearerEdge = clear.copy(left = EyeGaze(.29f, .025f, .25f), right = EyeGaze(.29f, .025f, .25f))
