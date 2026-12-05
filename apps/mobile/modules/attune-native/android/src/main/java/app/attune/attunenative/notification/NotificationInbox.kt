@@ -56,7 +56,8 @@ data class InboxEntry(
     "state" to state.name,
     "score" to score,
     "confidence" to confidence,
-    "uncertain" to (confidence < NotificationScorer.MIN_CONFIDENCE_TO_HOLD),
+    // Priority and held entries are decisions Attune acted on; confidence stays visible in "Why".
+    "uncertain" to false,
     "reasonCodes" to reasonCodes,
     "explanation" to explanation.map { mapOf("code" to it.code, "label" to it.label, "points" to it.points) },
     "components" to components?.let {
