@@ -129,7 +129,7 @@ class NotificationEngine private constructor(private val context: Context) {
         confidence = score.confidence,
         isProtectedCategory = notification.isProtectedCategory() ||
           notification.visibility == Notification.VISIBILITY_SECRET,
-        interpretationCertain = !meaning.abstain && body.isNotBlank()
+        interpretationCertain = body.isNotBlank() && (!meaning.abstain || LexicalFallback.decisive(body))
       )
     )
     if (decision.action == NotificationAdaptationAction.REPOST_ATTUNE &&
