@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Linking, View } from 'react-native';
+import { Linking, PermissionsAndroid, Platform, View } from 'react-native';
 import { BellOff, BellRing, Calendar, MapPin, Moon, Pause, Smartphone, Undo2, Footprints, type LucideIcon } from 'lucide-react-native';
 import { control, radius, space, useTheme } from '@/theme';
 import { Button, Card, EmptyState, PressableScale, PrivacyCard, Reveal, Ring, Screen, SectionHeader, Switch, Text } from '@/ui';
@@ -9,6 +9,7 @@ import { useAttune } from '@/state/store';
 import { refreshFocusState } from '@/state/focusActions';
 import { focusReason, freshFocusProbability } from '@/state/focusContract';
 import { getAttuneNative } from '../../../modules/attune-native';
+import type { NativeContextSignalEvidence } from '../../../modules/attune-native/contextEvidence';
 import { clock } from '@/lib/format';
 import { haptic } from '@/lib/haptics';
 import type { FocusEvent, PermissionKey, PermissionStatus } from '@/state/types';
@@ -21,6 +22,15 @@ const EVENT: Record<FocusEvent['action'], { icon: LucideIcon; label: string }> =
 };
 
 const PERM_LABEL: Record<PermissionStatus, string> = { granted: 'Allowed', denied: 'Not allowed', unknown: 'Not asked' };
+
+function signalStatus(signal: NativeContextSignalEvidence | undefined): string {
+  if (signal?.status === 'stale') return 'Reading expired';
+  if (signal?.status === 'read_failed') return 'Source unavailable';
+  if (signal?.reason === 'activity_tracking_disabled') return 'Predictions are off';
+  if (signal?.reason === 'focus_place_unset') return 'Campus not set';
+  if (signal?.reason === 'focus_place_location_disabled') return 'Android location is off';
+  return 'No current reading';
+}
 
 function grant() {
   const fallback = () => Linking.openSettings().catch(() => {});
@@ -42,12 +52,14 @@ export default function FocusScreen() {
   const nativeAvailable = !!getAttuneNative();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [placeBusy, setPlaceBusy] = useState(false);
+  const [placeMessage, setPlaceMessage] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
   const rules = { starred: focus?.allowPrioritySenders ?? true, repeat: focus?.allowRepeatCallers ?? true };
 
   useEffect(() => {
-    void refreshFocusState().catch(() => {});
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    void refreshFocusState().then(() => setNow(Date.now())).catch(() => {});
+    const timer = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -92,16 +104,74 @@ export default function FocusScreen() {
     finally { setBusy(false); }
   };
 
-  const signals: { icon: LucideIcon; label: string; value: string | null; perm: PermissionKey }[] = [
-    { icon: Footprints, label: 'Activity', value: freshContext && freshContext.activity !== 'unknown' ? freshContext.activity : null, perm: 'activityRecognition' },
-    { icon: Calendar, label: 'Calendar', value: freshContext?.event ?? null, perm: 'calendar' },
-    { icon: MapPin, label: 'Place', value: freshContext && freshContext.place !== 'unknown' ? freshContext.place : null, perm: 'location' },
-    { icon: Smartphone, label: 'App in use', value: freshContext?.appCategory ?? null, perm: 'usageAccess' },
+  const updatePlace = async (save: boolean) => {
+    const native = getAttuneNative();
+    if (!native || placeBusy) return;
+    setPlaceBusy(true);
+    setPlaceMessage(null);
+    try {
+      if (save && perms.location !== 'granted') {
+        const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+        const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
+        const permissions = await PermissionsAndroid.requestMultiple([fine, coarse]);
+        if (permissions[fine] !== PermissionsAndroid.RESULTS.GRANTED && permissions[coarse] !== PermissionsAndroid.RESULTS.GRANTED) {
+          if (permissions[fine] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) await Linking.openSettings();
+          setPlaceMessage(focusReason('focus_place_permission_required'));
+          return;
+        }
+      }
+      const result = save ? await native.saveFocusPlace() : await native.clearFocusPlace();
+      setPlaceMessage(typeof result.reason === 'string' ? focusReason(result.reason) : 'Campus settings could not be changed.');
+      await refreshFocusState();
+    } catch { setPlaceMessage('Campus settings could not be changed.'); }
+    finally { setPlaceBusy(false); }
+  };
+
+  const repairWarning = async () => {
+    try {
+      if (!await getAttuneNative()?.openSettings('focus_warning')) await Linking.openSettings();
+    } catch { setError('Could not open Android notification settings.'); }
+  };
+
+  const allowSignal = async (key: PermissionKey) => {
+    try {
+      if (key === 'usageAccess') {
+        if (!await getAttuneNative()?.openSettings('usage')) await Linking.openSettings();
+        return;
+      }
+      const permission = key === 'calendar' ? PermissionsAndroid.PERMISSIONS.READ_CALENDAR
+        : key === 'activityRecognition' && Number(Platform.Version) >= 29 ? PermissionsAndroid.PERMISSIONS.ACTIVITY_RECOGNITION
+        : null;
+      if (!permission || await PermissionsAndroid.request(permission) === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+        await Linking.openSettings();
+      }
+      await refreshFocusState();
+    } catch { setError('Could not open Android permissions for this signal.'); }
+  };
+
+  const evidence = focus?.contextEvidence ?? freshContext?.evidence;
+  const readings = evidence && now - evidence.capturedAtMs >= 0 && now - evidence.capturedAtMs <= evidence.freshnessWindowMs
+    ? evidence.signals : {};
+  const liveValue = (key: string) => {
+    const signal = readings[key];
+    return signal?.status === 'available' && signal.fresh ? signal.value : null;
+  };
+  const activity = liveValue('activity');
+  const place = liveValue('placeDetection');
+  const calendar = liveValue('calendarBusy');
+  const foreground = liveValue('foregroundCategory');
+
+  const signals: { icon: LucideIcon; label: string; value: string | null; reading: string; perm: PermissionKey }[] = [
+    { icon: Footprints, label: 'Activity', value: typeof activity === 'string' ? (activity === 'vehicle' ? 'In a vehicle' : activity) : null, reading: 'activity', perm: 'activityRecognition' },
+    { icon: Calendar, label: 'Calendar', value: typeof calendar === 'boolean' ? (calendar ? 'Busy' : 'Free') : null, reading: 'calendarBusy', perm: 'calendar' },
+    { icon: MapPin, label: 'Place', value: place === 'college' ? (readings.placeDetection?.source.includes('wifi') ? 'On campus via Wi-Fi' : 'On campus') : place === 'outside' ? 'Away from campus' : null, reading: 'placeDetection', perm: 'location' },
+    { icon: Smartphone, label: 'App in use', value: typeof foreground === 'string' ? foreground.replaceAll('_', ' ') : null, reading: 'foregroundCategory', perm: 'usageAccess' },
   ];
 
   return (
     <Screen back title="Smart Focus" eyebrow={featureEyebrow('focus')} eyebrowColor={a.text} hero={<FeatureHero feature="focus" onGrant={grant} personaNote="and everyone with a lecture, a deadline and a phone that will not stop" />}>
       <FocusLearning>
+      {focus?.warningNeedsRepair ? <Button label="Open warning notification settings" variant="secondary" onPress={() => void repairWarning()} /> : null}
       <Reveal>
         <Card>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space[5] }}>
@@ -170,26 +240,33 @@ export default function FocusScreen() {
           {signals.map((s, i) => {
             const Icon = s.icon;
             const status = perms[s.perm];
+            const canAllow = nativeAvailable && status !== 'granted' && s.perm !== 'location';
             return (
               <View
                 key={s.label}
-                accessible
-                accessibilityLabel={`${s.label}: ${s.value ?? 'no reading'}. ${PERM_LABEL[status]}`}
+                accessible={!canAllow}
+                accessibilityLabel={`${s.label}: ${s.value ?? signalStatus(readings[s.reading])}. ${PERM_LABEL[status]}`}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[5], borderBottomWidth: i === signals.length - 1 ? 0 : 1, borderBottomColor: c.border }}
               >
                 <Icon size={control.icon} color={c.textSecondary} strokeWidth={control.stroke} />
                 <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                   <Text variant="bodyMedium">{s.label}</Text>
-                  <Text variant="caption" color={status === 'granted' ? c.success : c.textTertiary}>
-                    {PERM_LABEL[status]}
-                  </Text>
+                  {canAllow ? <PressableScale accessibilityRole="button" accessibilityLabel={`Allow ${s.label}`} hitSlop={control.hitSlop}
+                    onPress={() => void allowSignal(s.perm)}><Text variant="caption" tone="secondary">Allow in Android</Text></PressableScale>
+                    : <Text variant="caption" color={status === 'granted' ? c.success : c.textTertiary}>{PERM_LABEL[status]}</Text>}
                 </View>
-                <Text variant="calloutMedium" tone={s.value ? 'primary' : 'tertiary'} style={{ flex: 1, minWidth: 0, textAlign: 'right', textTransform: 'capitalize' }}>
-                  {s.value ?? 'No reading'}
+                <Text variant="calloutMedium" tone={s.value ? 'primary' : 'tertiary'} style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
+                  {s.value ?? signalStatus(readings[s.reading])}
                 </Text>
               </View>
             );
           })}
+          <View style={{ gap: space[3] }}>
+            <Text variant="callout" tone="secondary">Save your campus while you’re there. The saved place stays on this phone.</Text>
+            <Button label={focus?.placeConfigured ? 'Update saved campus' : 'Use current location as campus'} variant="secondary" disabled={!nativeAvailable || placeBusy} onPress={() => void updatePlace(true)} />
+            {focus?.placeConfigured ? <Button label="Remove saved campus" variant="ghost" disabled={placeBusy} onPress={() => void updatePlace(false)} /> : null}
+            {placeMessage ? <Text variant="callout" tone="secondary" accessibilityLiveRegion="polite">{placeMessage}</Text> : null}
+          </View>
         </Card>
       </Reveal>
 
@@ -235,7 +312,7 @@ export default function FocusScreen() {
       </Reveal>
 
       <PrivacyCard
-        senses="Reviewed class times, current calendar availability, recent app context and your explicit DND choices."
+        senses="Reviewed class times, calendar availability, activity, recent app context, the campus you save, and your DND choices."
         stays="Timetable and personal training data stay in encrypted storage on this phone. Use Delete Focus data above to remove them."
         never="Your timetable, images, calendar and app context are not uploaded. Temporary import copies are discarded. Google’s OCR SDK may send usage/performance metrics, never the timetable content."
       />

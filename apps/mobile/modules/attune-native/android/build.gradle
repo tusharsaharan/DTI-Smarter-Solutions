@@ -39,6 +39,7 @@ dependencies {
   implementation 'com.google.code.gson:gson:2.8.9'
   // Bundled OCR: timetable pictures/PDF pages never need a network model download.
   implementation 'com.google.mlkit:text-recognition:16.0.1'
+  implementation 'com.google.android.gms:play-services-location:21.4.0'
   implementation 'com.google.mediapipe:tasks-vision:0.10.26'
   implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2'
   testImplementation 'junit:junit:4.13.2'

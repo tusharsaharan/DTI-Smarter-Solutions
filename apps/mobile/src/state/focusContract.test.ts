@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { focusCountdownSeconds, freshFocusProbability, mapFocusStatus, mapTimetableEntries,
-  parseMinuteTime, timetableValidation, validIsoDate } from './focusContract';
+  parseMinuteTime, reviewTimetableDates, timetableValidation, validIsoDate } from './focusContract';
 
 const pending = { id: 'new', createdAtMs: 100_000, deadlineAtMs: 160_000, expiresAtMs: 175_000,
   endAtMs: 200_000, reason: 'Class', source: 'timetable', confidence: 'limited', confirmed: true };
@@ -64,6 +64,23 @@ describe('focus native contract', () => {
     expect(timetableValidation([entry], '2030-01-01', '2030-06-29')).toBeNull();
     expect(timetableValidation([entry], '2030-01-01', '2030-06-30')).toContain('180');
     expect(timetableValidation([{ ...entry, startDate: '2029-12-31' }], '2030-01-01', '2030-03-01')).toContain('every imported class date');
+  });
+  it('reviews a moved calendar occurrence as one date on the correct weekday', () => {
+    const date = '2030-02-06';
+    const dates = reviewTimetableDates('single', 1, date, '2030-02-04');
+    expect(dates).toEqual({ dayOfWeek: 3, startDate: date, endDate: date });
+    const entry = { id: '1', startMinute: 540, endMinute: 600, title: 'Maths', ...dates };
+    expect(timetableValidation([entry], '2030-01-01', '2030-03-01')).toBeNull();
+  });
+  it('keeps incomplete dated drafts from becoming weekly recurring classes', () => {
+    const entry = { id: '1', startMinute: 540, endMinute: 600, title: 'Maths' };
+    for (const mode of ['single', 'range'] as const) {
+      const dates = reviewTimetableDates(mode, 1, '', '');
+      expect(timetableValidation([{ ...entry, ...dates }], '2030-01-01', '2030-03-01')).toContain('valid class dates');
+    }
+    const dates = reviewTimetableDates('range', 1, null, '2030-02-11');
+    expect(dates).toEqual({ dayOfWeek: 1, startDate: null, endDate: '2030-02-11' });
+    expect(timetableValidation([{ ...entry, ...dates }], '2030-01-01', '2030-03-01')).toBeNull();
   });
   it('exposes native recovery state without claiming an exception edit succeeded', () => {
     const focus = mapFocusStatus({ enabled: false, status: 'blocked', ownsDnd: true,

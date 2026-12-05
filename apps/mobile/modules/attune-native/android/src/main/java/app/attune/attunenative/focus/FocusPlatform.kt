@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import java.util.concurrent.Executors
 
 /** Inexact native alarms: no exact-alarm permission, polling loop, FGS, mic or camera. */
@@ -26,9 +27,7 @@ internal class FocusPlatform(private val context: Context) {
     if (Build.VERSION.SDK_INT >= 24 && !manager.areNotificationsEnabled()) return false
     if (Build.VERSION.SDK_INT >= 29 && manager.areNotificationsPaused()) return false
     if (Build.VERSION.SDK_INT >= 26) {
-      manager.createNotificationChannel(NotificationChannel(CHANNEL, "Smart Focus warnings", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "A one-minute warning before a local Focus prediction changes Do Not Disturb"
-      })
+      createWarningChannel(manager)
       val channel = manager.getNotificationChannel(CHANNEL) ?: return false
       if (channel.importance < NotificationManager.IMPORTANCE_DEFAULT) return false
       if (Build.VERSION.SDK_INT >= 28 && channel.group != null && manager.getNotificationChannelGroup(channel.group)?.isBlocked == true) return false
@@ -36,11 +35,37 @@ internal class FocusPlatform(private val context: Context) {
     true
   }.getOrDefault(false)
 
+  fun warningSettingsIntent(): Intent {
+    if (Build.VERSION.SDK_INT < 26) {
+      return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+    }
+    val appSettings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+      .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    return runCatching {
+      val manager = notifications ?: return appSettings
+      if (!manager.areNotificationsEnabled()) return appSettings
+      if (Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return appSettings
+      createWarningChannel(manager)
+      if (manager.getNotificationChannel(CHANNEL) == null) return appSettings
+      Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)
+    }.getOrDefault(appSettings)
+  }
+
+  @androidx.annotation.RequiresApi(26)
+  private fun createWarningChannel(manager: NotificationManager) {
+    manager.createNotificationChannel(NotificationChannel(CHANNEL, "Smart Focus warnings", NotificationManager.IMPORTANCE_HIGH).apply {
+      description = "A one-minute warning before a local Focus prediction changes Do Not Disturb"
+    })
+  }
+
   fun postWarning(pending: FocusPending): Boolean = runCatching {
     if (!warningAvailable()) return false
     val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return false
     open.action = Intent.ACTION_VIEW
-    open.data = Uri.parse("attune://feature/focus")
+    open.data = Uri.parse("attune:///feature/focus")
     open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     // An activity PendingIntent directly opens the app; no notification trampoline.
     val openIntent = PendingIntent.getActivity(context, 7132, open,

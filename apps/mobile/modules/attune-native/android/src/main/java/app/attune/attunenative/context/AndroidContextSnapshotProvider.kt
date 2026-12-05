@@ -19,7 +19,12 @@ interface ContextSnapshotProvider {
   fun snapshot(): ContextSnapshot
 }
 
-class AndroidContextSnapshotProvider(private val context: Context) : ContextSnapshotProvider {
+class AndroidContextSnapshotProvider(
+  private val context: Context,
+  private val includeCalendarBoundaries: Boolean = false,
+  private val includeFocusSignals: Boolean = false,
+  private val focusPlace: () -> FocusPlaceAnchor? = { null }
+) : ContextSnapshotProvider {
   override fun snapshot(): ContextSnapshot {
     val capturedAtMs = System.currentTimeMillis()
     val warnings = mutableListOf<String>()
@@ -31,7 +36,7 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
     val activityRecognitionAccess = checkBoolean(
       warnings,
       "activity_recognition_permission_check_failed"
-    ) { hasPermission(Manifest.permission.ACTIVITY_RECOGNITION) }
+    ) { hasPermission(activityRecognitionPermission()) }
     val fineLocationAccess = checkBoolean(warnings, "fine_location_permission_check_failed") {
       hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     }
@@ -69,11 +74,12 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
         nearbyWifiAccessGranted = nearbyWifiAccessGranted
       )
     }
-    val calendarBusy = if (calendarAccess == true) {
-      safe(warnings, "calendar_read_failed", false) { calendarBusy() }
+    val calendarAvailability = if (calendarAccess == true) {
+      safe(warnings, "calendar_read_failed", null) { readCalendarAvailability(capturedAtMs) }
     } else {
-      false
+      null
     }
+    val calendarBusy = calendarAvailability?.busy == true
     // Foreground evidence keeps its own observation time; a recent snapshot must not make an old
     // app-resume event look fresh.
     val foreground = if (usageAccess == true) {
@@ -93,6 +99,16 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
       wifiAccessGranted = wifiAccessGranted,
       nearbyWifiAccessGranted = nearbyWifiAccessGranted
     )
+    val activityEvidence = if (!includeFocusSignals) null else if (activityRecognitionAccess == null) {
+      SignalEvidence.readFailed(FocusActivityState.SOURCE, "activity_recognition_permission_check_failed")
+    } else {
+      FocusActivitySignal.evidence(activityRecognitionAccess, capturedAtMs)
+    }
+    val activity = ActivityKind.entries.firstOrNull { it.name.lowercase() == activityEvidence?.value }
+      ?: ActivityKind.UNKNOWN
+    val place = if (includeFocusSignals) {
+      FocusPlaceSource.evidence(context, focusPlace(), locationGranted, locationServicesEnabled, capturedAtMs)
+    } else null
     val observations = ContextObservations(
       capturedAtMs = capturedAtMs,
       calendarAccessGranted = calendarAccess == true,
@@ -116,14 +132,14 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
       locationPermissionReadFailed = locationPermissionReadFailed,
       locationServicesEnabled = locationServicesEnabled,
       locationServicesReadFailed = "location_services_check_failed" in warnings,
-      captureWarnings = warnings.distinct()
+      captureWarnings = warnings.distinct(),
+      activityEvidence = activityEvidence,
+      placeEvidence = place
     )
 
     return ContextSnapshot(
       capturedAtMs = capturedAtMs,
-      // Activity Recognition is declared and reported, but no transition client/classifier is
-      // wired yet. Never turn the permission into a fabricated activity value.
-      activity = ActivityKind.UNKNOWN,
+      activity = activity,
       foregroundPackage = foregroundPackage,
       headphonesConnected = headphonesObservation == true,
       charging = chargingObservation == true,
@@ -131,20 +147,20 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
       calendarAccessGranted = calendarAccess == true,
       usageAccessGranted = usageAccess == true,
       activityRecognitionAccessGranted = activityRecognitionAccess == true,
-      activitySignalAvailable = false,
-      activitySource = "not_implemented",
+      activitySignalAvailable = activityEvidence?.status == EvidenceStatus.AVAILABLE,
+      activitySource = activityEvidence?.source ?: "not_implemented",
       fineLocationAccessGranted = fineGranted,
       coarseLocationAccessGranted = coarseGranted,
       locationServicesEnabled = locationServicesEnabled,
-      // No location provider/geofence is implemented in this module. A Wi-Fi SSID is exposed
-      // separately as a best-effort local network signal; it is not a location claim.
-      locationSource = "not_implemented",
+      locationProfile = place?.value as? String,
+      locationSource = place?.source ?: "not_implemented",
       wifiAccessGranted = wifiAccessGranted,
       nearbyWifiAccessGranted = nearbyWifiAccessGranted,
       wifiSsid = wifi,
       wifiSsidSource = wifiSource,
       captureWarnings = observations.captureWarnings,
-      evidence = ContextEvidenceBuilder.build(observations)
+      evidence = ContextEvidenceBuilder.build(observations),
+      calendarAvailability = calendarAvailability
     )
   }
 
@@ -152,7 +168,7 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
     runCatching { hasPermission(Manifest.permission.READ_CALENDAR) }.getOrDefault(false)
 
   fun hasActivityRecognitionAccess(): Boolean =
-    runCatching { hasPermission(Manifest.permission.ACTIVITY_RECOGNITION) }.getOrDefault(false)
+    runCatching { hasPermission(activityRecognitionPermission()) }.getOrDefault(false)
 
   fun hasFineLocationAccess(): Boolean =
     runCatching { hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) }.getOrDefault(false)
@@ -168,11 +184,13 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
   fun hasNearbyWifiAccess(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
     runCatching { hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES) }.getOrDefault(false)
 
-  private fun calendarBusy(): Boolean {
-    val now = System.currentTimeMillis()
+  private fun readCalendarAvailability(now: Long): CalendarAvailability {
+    // Calendar Instances can expand recurring events while querying. Shared snapshot callers only
+    // need current availability; Focus explicitly asks for one bounded upcoming window.
+    val searchUntil = now + if (includeCalendarBoundaries) CALENDAR_LOOKAHEAD_MS else 1L
     val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
       .appendPath(now.toString())
-      .appendPath((now + 1L).toString())
+      .appendPath(searchUntil.toString())
       .build()
     return context.contentResolver.query(
         uri,
@@ -184,14 +202,21 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
         null,
         null
       )?.use { cursor ->
+        val intervals = ArrayList<CalendarBusyWindow.Interval>()
+        var readCount = 0
         while (cursor.moveToNext()) {
+          check(++readCount <= MAX_CALENDAR_ROWS) { "calendar_query_limit" }
           if (cursor.isNull(0) || cursor.isNull(1)) continue
-          if (CalendarBusyWindow.isBusyNow(now, cursor.getLong(0), cursor.getLong(1),
+          val begin = cursor.getLong(0)
+          val end = cursor.getLong(1)
+          if (CalendarBusyWindow.isBusyEvent(begin, end,
               cursor.getInt(2) != 0, cursor.getInt(3), cursor.getInt(4), cursor.getInt(5),
-              cursor.getInt(6) != 0)) return@use true
+              cursor.getInt(6) != 0)) {
+            intervals += CalendarBusyWindow.Interval(begin, end)
+          }
         }
-        false
-      } ?: false
+        CalendarBusyWindow.availability(now, searchUntil, intervals)
+      } ?: error("calendar_cursor_unavailable")
   }
 
   /** Throwing form used by the snapshot so a failed check is distinguishable from a denial. */
@@ -339,5 +364,10 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
   ): T = runCatching(block).getOrElse {
     warnings += warning
     fallback
+  }
+
+  private companion object {
+    const val CALENDAR_LOOKAHEAD_MS = 24L * 60 * 60 * 1000
+    const val MAX_CALENDAR_ROWS = 4096
   }
 }
