@@ -27,7 +27,7 @@ class VolumeProfilesTest {
   fun sanitizeDropsIncompleteRecordsInsteadOfInventingDefaults() {
     val raw = """
       [
-        {"id":"p1","name":"Morning","targetVolumeFraction":0.4,"weekdays":[1],"startMinute":540,"endMinute":600,"priority":0},
+        {"id":"p1","name":"Morning","targetVolumeFraction":0.4,"enabled":true,"weekdays":[1],"startMinute":540,"endMinute":600,"priority":0},
         {"id":"p2","name":"Missing enabled","targetVolumeFraction":0.4,"weekdays":[1],"startMinute":540,"endMinute":600,"priority":0}
       ]
     """.trimIndent()

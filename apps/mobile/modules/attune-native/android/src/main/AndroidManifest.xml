@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -11,8 +12,8 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-  <!-- Declared for honest permission coverage; activity transitions are not claimed until wired. -->
   <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+  <uses-permission android:name="com.google.android.gms.permission.ACTIVITY_RECOGNITION" android:maxSdkVersion="28" />
   <!-- Wi-Fi SSID reads are best-effort and remain unavailable without runtime location state. -->
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
   <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -31,6 +32,7 @@
 
   <application>
     <receiver android:name="app.attune.attunenative.focus.FocusAlarmReceiver" android:exported="false" />
+    <receiver android:name="app.attune.attunenative.context.FocusActivityReceiver" android:exported="false" />
     <receiver android:name="app.attune.attunenative.focus.FocusDndChangeReceiver" android:exported="false">
       <intent-filter>
         <action android:name="android.app.action.INTERRUPTION_FILTER_CHANGED" />

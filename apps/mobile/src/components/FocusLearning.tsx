@@ -9,15 +9,19 @@ import { refreshFocusState } from '@/state/focusActions';
 import { haptic } from '@/lib/haptics';
 import { structuredInputMinWidth } from '@/ui/numeralVariant';
 import { focusCountdownSeconds, focusReason, focusSource, localIsoDate, mapTimetableEntries, minuteTime, parseMinuteTime,
-  strings, timetableValidation, type TimetableEntry } from '@/state/focusContract';
+  reviewTimetableDates, strings, timetableValidation, weekdayOfIsoDate, type TimetableDateMode, type TimetableEntry } from '@/state/focusContract';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const PAGE_SIZE = 4;
-type Draft = Omit<TimetableEntry, 'startMinute' | 'endMinute'> & { start: string; end: string };
-const draft = (entry: TimetableEntry): Draft => ({ ...entry, start: minuteTime(entry.startMinute), end: minuteTime(entry.endMinute) });
+type Draft = Omit<TimetableEntry, 'startMinute' | 'endMinute'> & { start: string; end: string; dateMode: TimetableDateMode };
+function draft(entry: TimetableEntry): Draft {
+  const hasDates = entry.startDate != null || entry.endDate != null;
+  const dateMode = !hasDates ? 'weekly' : entry.startDate === entry.endDate ? 'single' : 'range';
+  return { ...entry, start: minuteTime(entry.startMinute), end: minuteTime(entry.endMinute), dateMode };
+}
 const wire = (entry: Draft): TimetableEntry => ({ id: entry.id, title: entry.title.trim(),
-  dayOfWeek: entry.dayOfWeek, startMinute: parseMinuteTime(entry.start), endMinute: parseMinuteTime(entry.end),
-  startDate: entry.startDate, endDate: entry.endDate });
+  startMinute: parseMinuteTime(entry.start), endMinute: parseMinuteTime(entry.end),
+  ...reviewTimetableDates(entry.dateMode, entry.dayOfWeek, entry.startDate, entry.endDate) });
 
 /** Timetable review and live warning are inline, keeping cancellation within the Focus screen. */
 export function FocusLearning({ children }: { children?: ReactNode }) {
@@ -99,13 +103,13 @@ export function FocusLearning({ children }: { children?: ReactNode }) {
   });
 
   const removeLearning = () => Alert.alert('Delete Focus data?',
-    'This removes your timetable and personal training choices, cancels the countdown and stops automatic Focus. Manual DND stays unchanged.', [
+    'This removes your timetable, saved campus and personal training choices. It also cancels the countdown and stops automatic Focus.', [
        { text: 'Keep data', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => void run('delete', async () => {
         if (native && !await native.clearFocusLearning()) throw new Error('Could not clear Focus. Check DND access and try again.');
         setReview(null);
         haptic.toggle();
-        setMessage('Timetable and personal Focus learning deleted.');
+        setMessage('Timetable, saved campus and personal Focus learning deleted.');
       }) },
     ]);
 
@@ -192,21 +196,34 @@ export function FocusLearning({ children }: { children?: ReactNode }) {
 
     {review ? <View style={{ gap: space[5], marginTop: space[4] }}>
       <Text variant="title3">Review: {sourceName}</Text>
-      <Text variant="callout" tone="secondary">Check every day and time against the original. Dates on calendar entries are preserved. Importing does not enable DND or replace your saved times.</Text>
+      <Text variant="callout" tone="secondary">Check each class against the original. Save your review to replace the current timetable.</Text>
       {warnings.length ? <Text variant="callout" tone="danger">{warnings.join('\n')}</Text> : null}
       {!count ? <Text variant="callout" tone="secondary">No reliable class times found. Try a clearer file, or add a class below.</Text> : null}
       {review.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map((entry, offset) => {
         const index = currentPage * PAGE_SIZE + offset;
+        const datedWeekday = entry.dateMode === 'single' ? weekdayOfIsoDate(entry.startDate?.trim() ?? '') : null;
         return <View key={entry.id} style={{ gap: space[4], paddingVertical: space[6], borderBottomWidth: 1, borderBottomColor: c.border }}>
           <Input label={`Class ${index + 1}`} value={entry.title} onChangeText={(title) => change(index, { title })} maxLength={160} disabled={!!busy} />
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
+          {entry.dateMode === 'single' ? <View style={{ gap: space[2] }}>
+            <Input label="Class date" value={entry.startDate ?? ''} onChangeText={(startDate) => change(index, { startDate })}
+              maxLength={10} disabled={!!busy} placeholder="YYYY-MM-DD" />
+            {datedWeekday === null ? null : <Text variant="callout" tone="secondary">{DAYS[datedWeekday - 1]}</Text>}
+          </View> : <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
             {DAYS.map((day, i) => <DayChoice key={day} day={day} selected={entry.dayOfWeek === i + 1} disabled={!!busy} onPress={() => change(index, { dayOfWeek: i + 1 })} />)}
-          </View>
+          </View>}
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[3] }}>
             <Input label="Start (24-hour)" value={entry.start} onChangeText={(start) => change(index, { start })} maxLength={5} disabled={!!busy} />
             <Input label="End (24-hour)" value={entry.end} onChangeText={(end) => change(index, { end })} maxLength={5} disabled={!!busy} />
           </View>
-          {entry.startDate || entry.endDate ? <Text variant="callout" tone="secondary">Calendar dates: {entry.startDate ?? 'term start'} to {entry.endDate ?? 'term expiry'}</Text> : null}
+          {entry.dateMode === 'range' ? <>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[3] }}>
+              <Input label="First class date" value={entry.startDate ?? ''} onChangeText={(startDate) => change(index, { startDate })}
+                maxLength={10} disabled={!!busy} placeholder="YYYY-MM-DD" />
+              <Input label="Last class date" value={entry.endDate ?? ''} onChangeText={(endDate) => change(index, { endDate })}
+                maxLength={10} disabled={!!busy} placeholder="YYYY-MM-DD" />
+            </View>
+            <Text variant="callout" tone="secondary">One date may be blank to use the term start or expiry.</Text>
+          </> : null}
           <Button label={`Remove class ${index + 1}`} variant="ghost" disabled={!!busy} onPress={() => setReview((rows) => rows?.filter((_, i) => i !== index) ?? null)} />
         </View>;
       })}
@@ -216,7 +233,7 @@ export function FocusLearning({ children }: { children?: ReactNode }) {
         <Button label="Next" variant="secondary" disabled={!!busy || currentPage === pageCount - 1} onPress={() => setPage(currentPage + 1)} />
       </View> : null}
       <Button label="Add a class" variant="secondary" disabled={!!busy || count >= 200} onPress={() => {
-        setReview((rows) => [...rows ?? [], { id: `manual-${Date.now()}`, title: '', dayOfWeek: 1, start: '', end: '' }]);
+        setReview((rows) => [...rows ?? [], { id: `manual-${Date.now()}`, title: '', dayOfWeek: 1, start: '', end: '', dateMode: 'weekly' }]);
         setPage(Math.floor(count / PAGE_SIZE));
       }} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[3] }}>
@@ -226,7 +243,7 @@ export function FocusLearning({ children }: { children?: ReactNode }) {
       <Text variant="callout" tone="secondary">Use your current term dates, up to 180 days. Saved times use this phone’s time zone; expiry prevents an old term from muting a new one.</Text>
       {invalid ? <Text variant="callout" tone="secondary">{invalid}</Text> : null}
       <Button label="Save reviewed timetable" color={accent.base} loading={busy === 'save'} disabled={!!busy || !!invalid} onPress={save} />
-      <Button label="Discard import" variant="ghost" disabled={!!busy} onPress={() => setReview(null)} />
+      <Button label="Discard changes" variant="ghost" disabled={!!busy} onPress={() => setReview(null)} />
     </View> : null}
 
     <SectionHeader title="Learning on this phone" />

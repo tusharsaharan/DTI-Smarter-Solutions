@@ -26,6 +26,17 @@ class HinglishTokenLearnerTest {
   }
 
   @Test
+  fun learnerProvidesHinglishContextAndPreservesVariants() {
+    val learner = HinglishTokenLearner()
+    learner.restore(mapOf("nahi" to 4, "nhi" to 3, "achha" to 2))
+
+    val suggestions = learner.contextualSuggestions("mujhe ghar", "", 5)
+
+    assertTrue(suggestions.any { it.token == "jaana" })
+    assertTrue(suggestions.any { it.token == "jana" })
+  }
+
+  @Test
   fun personalizedLearningOptOutIsTreatedAsSecure() {
     val normal = android.text.InputType.TYPE_CLASS_TEXT
     val optOut = normal or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

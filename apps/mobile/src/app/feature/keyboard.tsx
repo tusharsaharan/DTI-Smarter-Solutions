@@ -8,6 +8,7 @@ import { setState, useAttune } from '@/state/store';
 import { ago, percent } from '@/lib/format';
 import { tokenize } from '@/features/keyboard/hinglish';
 import { numeralVariant } from '@/ui/numeralVariant';
+import { getAttuneNative } from '../../../modules/attune-native';
 
 function openKeyboardSettings() {
   const fallback = () => Linking.openSettings().catch(() => {});
@@ -34,8 +35,29 @@ export default function KeyboardScreen() {
     { label: 'Other', v: kb.languageMix.other, color: c.chart.tertiary },
   ] : [];
 
-  const setJoined = (joined: boolean) =>
+  const setJoined = async (joined: boolean) => {
+    const native = getAttuneNative();
+    if (!native || await native.setFederatedKeyboardEnabled(joined).catch(() => false) === false) return;
     setState((s) => (s.keyboard ? { keyboard: { ...s.keyboard, federated: { ...s.keyboard.federated, joined } } } : {}));
+    if (joined) {
+      await native.syncFederatedKeyboard().catch(() => null);
+    }
+  };
+
+  const deleteLearning = async () => {
+    const native = getAttuneNative();
+    if (!native || await native.clearKeyboardLearning().catch(() => false) === false) return;
+    setState((s) => (s.keyboard ? {
+      keyboard: {
+        ...s.keyboard,
+        wordsLearned: 0,
+        correctionsAvoided: 0,
+        keystrokesSaved: 0,
+        languageMix: { english: 0, hinglish: 0, other: 0 },
+        federated: { joined: false, rounds: 0, modelVersion: null, lastSync: null, epsilon: null },
+      },
+    } : {}));
+  };
 
   return (
     <Screen back title="Attune Keyboard" eyebrow={featureEyebrow('keyboard')} eyebrowColor={a.text} hero={<FeatureHero feature="keyboard" onGrant={openKeyboardSettings} personaNote="and everyone who types Hinglish without being corrected" />}>
@@ -167,6 +189,7 @@ export default function KeyboardScreen() {
       </Reveal>
 
       <Button label="Set as system keyboard" color={a.base} full onPress={openKeyboardSettings} icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />} />
+      <Button label="Delete learned keyboard data" color={a.base} full onPress={deleteLearning} />
 
       <PrivacyCard
         senses="Which words you type and which you accept or reject."

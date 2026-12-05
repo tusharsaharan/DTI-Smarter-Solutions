@@ -142,7 +142,7 @@ internal object GazeEvidenceStrength {
 
 /** Conservative heuristics over actual model output; confidence is evidence strength, not calibrated accuracy. */
 class GazeClassifier(private val calibratedEvidence: ((GazeFrame) -> AttentionClassification)? = null) {
-  companion object { const val VERSION = "gaze-heuristic-5" }
+  companion object { const val VERSION = "gaze-heuristic-10" }
   private var lastTime: Long? = null
   private var candidate: AttentionLabel? = null
   private var candidateSince = 0L
@@ -182,23 +182,77 @@ class GazeClassifier(private val calibratedEvidence: ((GazeFrame) -> AttentionCl
     val r = frame.right!!
     val lb = frame.leftDirection!!
     val rb = frame.rightDirection!!
+    // Eye-only lateral gaze can keep one iris closer to its midpoint. Require
+    // both to move in the same direction, with a strong agreeing expression.
+    val horizontalShift = (l.x + r.x) / 2f
+    if (abs(frame.yaw) < .19f && frame.pitch in .23f..0.67f &&
+      abs(horizontalShift) >= .21f && minOf(abs(l.x), abs(r.x)) < .43f &&
+      listOf(l, r).all { abs(it.x) >= .11f && it.x * horizontalShift > 0f && abs(it.y) < .13f } &&
+      listOf(lb, rb).all { abs(it.x) >= .62f && it.x * horizontalShift > 0f && abs(it.y) < .48f } &&
+      abs(l.y - r.y) < .07f && abs(lb.x - rb.x) < .12f && abs(lb.y - rb.y) < .12f
+    ) {
+      val margin = (abs(horizontalShift) - .21f) / .30f
+      val agreement = 1f - maxOf(abs(l.y - r.y) / .07f, abs(lb.x - rb.x) / .12f)
+      return result(AttentionLabel.PASSIVE, GazeEvidenceStrength.score(frame, margin, agreement),
+        "eyes_looking_away")
+    }
+    // Expression scores can describe a diagonal expression during reading even
+    // when the two irises remain centered. Check the eye geometry independently
+    // and use the expressions to veto large or mutually inconsistent movements.
+    if (abs(frame.yaw) < .14f && frame.pitch in .27f..0.62f &&
+      l.x in .04f..0.225f && r.x in -0.19f..0.035f && l.x - r.x >= .07f &&
+      listOf(l, r).all { it.y in -0.145f..0.025f && (abs(it.x) <= .19f || abs(it.y) < .095f) } &&
+      abs(l.y - r.y) < .05f && abs((l.x + r.x) / 2f) < .10f &&
+      listOf(lb, rb).all {
+        it.y in -.08f..0.55f && (abs(it.x) < .29f || abs(it.x) < .36f && it.y >= .25f ||
+          abs(it.x) < .52f && it.y >= .28f && l.x < .185f && abs(r.x) < .06f)
+      } &&
+      abs(lb.x - rb.x) < .07f && abs(lb.y - rb.y) < .09f
+    ) {
+      val margin = 1f - listOf(l, r).maxOf { maxOf(abs(it.x) / .225f, abs(it.y) / .145f) }
+      val agreement = 1f - maxOf(abs(l.y - r.y) / .05f, abs(lb.y - rb.y) / .09f)
+      return result(AttentionLabel.ATTENDED, .75f * GazeEvidenceStrength.score(frame, margin, agreement),
+        "iris_geometry_toward_screen")
+    }
+    // A moderate head turn can support an away decision only when both eyes
+    // also shift in that direction and both expressions corroborate the shift.
+    if (abs(frame.yaw) in .20f..0.35f && frame.pitch in .23f..0.67f &&
+      listOf(l, r).all { it.x * frame.yaw > 0f && abs(it.x) >= .15f &&
+        ellipse(it.x, it.y, .34f, .19f) > 1.25f } &&
+      listOf(lb, rb).all { it.x * frame.yaw > 0f && abs(it.x) >= .12f && abs(it.x) >= abs(it.y) } &&
+      abs(l.y - r.y) < .08f && abs(lb.x - rb.x) < .13f && abs(lb.y - rb.y) < .13f
+    ) {
+      val margin = listOf(l, r).minOf { sqrt(ellipse(it.x, it.y, .34f, .19f)) - 1f }
+      val agreement = 1f - maxOf(abs(l.y - r.y) / .08f, abs(lb.x - rb.x) / .13f)
+      return result(AttentionLabel.PASSIVE, GazeEvidenceStrength.score(frame, margin, agreement),
+        "eyes_looking_away")
+    }
     // Nearby screen reading can converge the eyes slightly. Permit horizontal
     // vergence only when every individual iris and blend direction is safely
     // central; strong opposing eyes or vertical/channel conflict still abstain.
-    val centralVergence = listOf(l, r).all { ellipse(it.x, it.y, .18f, .10f) < 1f } &&
-      listOf(lb, rb).all { ellipse(it.x, it.y, .18f, .24f) < 1f }
+    val centralIrises = listOf(l, r).all { ellipse(it.x, it.y, .18f, .10f) < 1f }
+    val downwardReading = listOf(lb, rb).all { abs(it.x) < .18f && it.y >= 0f }
+    // Canthus-relative offsets can oppose horizontally even on a centered fixation.
+    // Require small offsets in each eye, near-zero shared horizontal movement,
+    // matching iris height and neutral expression evidence from both eyes.
+    val balancedIrisOffsets = l.x > .08f && r.x < -.08f &&
+      listOf(l, r).all { abs(it.x) < .19f && abs(it.y) < .14f } &&
+      abs((l.x + r.x) / 2f) < .055f && abs(l.y - r.y) < .045f &&
+      abs(lb.x - rb.x) < .08f &&
+      listOf(lb, rb).all { ellipse(it.x, it.y, .24f, .30f) < 1f }
+    val centralVergence = balancedIrisOffsets || centralIrises &&
+      (downwardReading || listOf(lb, rb).all { ellipse(it.x, it.y, .18f, .24f) < 1f })
     // A tiny iris offset above the canthus midpoint can coexist with downward
     // expression coefficients during reading. Only the tightly central iris
     // envelope gets this exception, never displaced or opposing eye evidence.
-    val neutralReadingDown = listOf(l, r).all { ellipse(it.x, it.y, .18f, .10f) < 1f } &&
-      listOf(lb, rb).all { abs(it.x) < .18f && it.y >= 0f }
+    val neutralReadingDown = centralIrises && downwardReading
     // These deadbands ignore tiny neutral jitter, not meaningful opposing directions.
     if ((!centralVergence && opposed(l.x, r.x, 0.08f, 0.08f)) || opposed(l.y, r.y, 0.04f, 0.04f))
       return result(AttentionLabel.UNKNOWN, 0f, "eyes_disagree")
     if ((!centralVergence && opposed(lb.x, rb.x, 0.08f, 0.08f)) || opposed(lb.y, rb.y, 0.08f, 0.08f))
       return result(AttentionLabel.UNKNOWN, 0f, "eye_directions_disagree")
     if (listOf(l to lb, r to rb).any { (iris, blend) ->
-        opposed(iris.x, blend.x, 0.08f, 0.08f) ||
+        (!balancedIrisOffsets && opposed(iris.x, blend.x, 0.08f, 0.08f)) ||
           (!neutralReadingDown && opposed(iris.y, blend.y, 0.04f, 0.08f))
       }) return result(AttentionLabel.UNKNOWN, 0f, "eye_direction_conflict")
     val irisDirections = listOf(EyeDirection(l.x / 0.43f, l.y / 0.24f), EyeDirection(r.x / 0.43f, r.y / 0.24f))

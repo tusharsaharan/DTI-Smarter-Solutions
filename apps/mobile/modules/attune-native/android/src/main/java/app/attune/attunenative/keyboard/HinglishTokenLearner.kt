@@ -3,6 +3,7 @@ package app.attune.attunenative.keyboard
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.view.inputmethod.EditorInfo
 import java.io.File
 import java.nio.ByteBuffer
 import java.security.KeyStore
@@ -15,6 +16,23 @@ data class LearnedToken(val token: String, val count: Int)
 
 class HinglishTokenLearner(private val maxTokens: Int = 2_000) {
   private val counts = linkedMapOf<String, Int>()
+  private val phrases = linkedMapOf<String, Int>()
+
+  init {
+    listOf(
+      "nahi", "nhi", "nai", "achha", "acha", "mujhe", "muje", "kya", "kia",
+      "hain", "hai", "jaana", "jana", "karna", "batao", "kaise", "kyun",
+      "ghar", "aaj", "kal", "par", "mein", "se", "aur", "ko", "nahi"
+    ).forEachIndexed { index, token -> counts.putIfAbsent(token, 1 + index / 10) }
+    mapOf(
+      "mujhe ghar" to 3,
+      "ghar jaana" to 3,
+      "ghar jana" to 3,
+      "kya hai" to 3,
+      "kal kya" to 2,
+      "kaise hain" to 2
+    ).forEach { (phrase, count) -> phrases[phrase] = count }
+  }
 
   @Synchronized
   fun learn(text: CharSequence) {
@@ -30,11 +48,61 @@ class HinglishTokenLearner(private val maxTokens: Int = 2_000) {
   @Synchronized
   fun suggestions(prefix: String, limit: Int = 5): List<LearnedToken> {
     val normalized = prefix.lowercase()
-    return counts.entries
+    val wordMatches = counts.entries
       .filter { it.key.startsWith(normalized) }
       .sortedByDescending { it.value }
-      .take(limit.coerceIn(0, 20))
       .map { LearnedToken(it.key, it.value) }
+    return wordMatches.take(limit.coerceIn(0, 20))
+  }
+
+  @Synchronized
+  fun contextualSuggestions(beforeCursor: String, prefix: String, limit: Int = 5): List<LearnedToken> {
+    val words = beforeCursor
+      .lowercase()
+      .split(Regex("[^\\p{L}\\p{N}_']+"))
+      .filter { it.isNotBlank() }
+      .takeLast(3)
+    val contextCandidates = buildList {
+      if (words.isNotEmpty()) {
+        add(words.joinToString(" "))
+        if (words.size >= 2) add(words.takeLast(2).joinToString(" "))
+        add(words.last())
+      }
+    }
+    val phraseMatches = contextCandidates
+      .flatMap { context ->
+        phrases.entries
+          .filter { (phrase, _) ->
+            phrase.startsWith(context + " ") &&
+              (normalizedSuffix(phrase, context).startsWith(prefix.lowercase()) || prefix.isBlank())
+          }
+          .map { (phrase, count) ->
+            LearnedToken(normalizedSuffix(phrase, context), count)
+          }
+      }
+
+    val wordMatches = suggestions(prefix, limit)
+    val combined = linkedMapOf<String, LearnedToken>()
+    phraseMatches.forEach { combined.putIfAbsent(it.token, it) }
+    wordMatches.forEach { combined.putIfAbsent(it.token, it) }
+    return combined.values.take(limit.coerceIn(0, 20))
+  }
+
+  private fun normalizedSuffix(phrase: String, context: String): String =
+    if (context.isBlank()) phrase else phrase.removePrefix("$context ")
+
+  @Synchronized
+  fun learnPhrase(text: String) {
+    val words = text
+      .lowercase()
+      .split(Regex("[^\\p{L}\\p{N}_']+"))
+      .filter { it.length >= 2 && it.length <= 64 }
+    if (words.size >= 2) {
+      for (index in 0 until words.size - 1) {
+        val phrase = "${words[index]} ${words[index + 1]}"
+        phrases[phrase] = (phrases[phrase] ?: 0) + 1
+      }
+    }
   }
 
   @Synchronized
@@ -63,9 +131,26 @@ object SecureEditorPolicy {
       variation == android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
       variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
       variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+    val isSensitiveText = variation == android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+      variation == android.text.InputType.TYPE_TEXT_VARIATION_URI ||
+      variation == android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME
     val disablesSuggestions = inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
-    val disablesPersonalizedLearning = inputType and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
-    return !isPassword && !disablesSuggestions && !disablesPersonalizedLearning
+    val disablesPersonalizedLearning = inputType and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0
+    return inputType != android.text.InputType.TYPE_NULL &&
+      !isPassword &&
+      !isSensitiveText &&
+      !disablesSuggestions &&
+      !disablesPersonalizedLearning
+  }
+
+  fun allowsLearning(info: EditorInfo?): Boolean {
+    if (info == null) return false
+    val packageName = info.packageName?.lowercase().orEmpty()
+    val privatePackage = packageName.endsWith(".password") ||
+      packageName.contains("password") ||
+      packageName.contains("auth")
+    return !privatePackage && allowsLearning(info.inputType) &&
+      (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
   }
 }
 

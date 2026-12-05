@@ -12,7 +12,7 @@ data class PersonalGazeProfile(
   fun valid(nowMs: Long): Boolean = cameraKey.isNotBlank() && createdAtMs > 0 &&
     nowMs >= createdAtMs && nowMs - createdAtMs <= MAX_AGE_MS &&
     centers.size == DIMENSIONS && radii.size == DIMENSIONS &&
-    centers.all { it.isFinite() } && radii.indices.all { radii[it].isFinite() && radii[it] in MIN_RADII[it]..MAX_RADII[it] } &&
+    centers.all { it.isFinite() } && radii.indices.all { radii[it].isFinite() && radii[it] in MIN_RADII[it]..fitRadiusLimit(it) } &&
     centers.take(8).all { abs(it) <= 1.5f } && centers[10] in 0.09f..1f
 
   fun classify(frame: GazeFrame): AttentionClassification {
@@ -31,12 +31,21 @@ data class PersonalGazeProfile(
     // Require both irises AND the corresponding per-eye blend directions to agree.
     // These are correlated model outputs, not independent votes or calibrated probability.
     val axes = listOf(listOf(0, 2, 4, 6), listOf(1, 3, 5, 7))
-    val awayAxis = axes.maxByOrNull { axis -> maxOf(axis.minOf { d[it] }, axis.minOf { -d[it] }) }!!
-    val margin = maxOf(awayAxis.minOf { d[it] }, awayAxis.minOf { -d[it] }) - 1.35f
-    val agreement = awayAxis.minOf { abs(d[it]) } / awayAxis.maxOf { abs(d[it]) }.coerceAtLeast(.001f)
-    return if (margin > 0f) result(AttentionLabel.PASSIVE, "calibrated_eyes_looking_away",
-      GazeEvidenceStrength.score(frame, margin, agreement))
-      else result(AttentionLabel.UNKNOWN, "calibrated_eye_direction_uncertain")
+    // Lateral shifts can move the two irises by unequal amounts. Both still
+    // have to cross their checked screen limits, supported by both expressions.
+    val away = axes.flatMapIndexed { index, axis ->
+      listOf(-1f, 1f).map { sign ->
+        val iris = axis.take(2).minOf { sign * d[it] }
+        val expression = axis.drop(2).minOf { sign * d[it] }
+        val irisLimit = if (index == 0 && expression > 1.65f) 1.05f else 1.35f
+        val margin = minOf(iris - irisLimit, expression - 1.35f)
+        val agreement = axis.minOf { abs(d[it]) } / axis.maxOf { abs(d[it]) }.coerceAtLeast(.001f)
+        margin to agreement
+      }
+    }.maxBy { it.first }
+    return if (away.first > 0f) result(AttentionLabel.PASSIVE, "calibrated_eyes_looking_away",
+      GazeEvidenceStrength.score(frame, away.first, away.second))
+    else result(AttentionLabel.UNKNOWN, "calibrated_eye_direction_uncertain")
   }
 
   companion object {
@@ -53,6 +62,13 @@ data class PersonalGazeProfile(
       .08f, .06f, .10f, .10f, .12f, .12f, .12f, .12f)
     private val MAX_RADII = listOf(.45f, .30f, .45f, .30f, .45f, .45f, .45f, .45f, .16f, .16f, .18f, .16f, .16f, .30f,
       .22f, .18f, .30f, .30f, .40f, .40f, .40f, .40f)
+    // Screen-corner expressions can span more of the model's range than the
+    // iris coordinates. The independent reading/away checks still gate saving.
+    private fun fitRadiusLimit(index: Int): Float = when (index) {
+      in 4..7 -> .65f
+      in 18..21 -> .55f
+      else -> MAX_RADII[index]
+    }
 
     fun features(frame: GazeFrame): List<Float>? {
       val l = frame.left ?: return null
@@ -77,18 +93,19 @@ data class PersonalGazeProfile(
       val radii = mutableListOf<Float>()
       for (i in 0 until DIMENSIONS) {
         val medians = batches.map { quantile(it.map { f -> f[i] }, .5f) }
-        val lo = batches.minOf { quantile(it.map { f -> f[i] }, .1f) }
-        val hi = batches.maxOf { quantile(it.map { f -> f[i] }, .9f) }
+        val posture = i in 8..13
+        val lo = batches.minOf { quantile(it.map { f -> f[i] }, if (posture) .2f else .1f) }
+        val hi = batches.maxOf { quantile(it.map { f -> f[i] }, if (posture) .8f else .9f) }
         val center = (lo + hi) / 2f
         // Limited noise allowance, never widen the envelope to make a negative check pass.
-        val padding = if (i in 8..13) MIN_RADII[i] else MIN_RADII[i] * .5f
+        val padding = MIN_RADII[i] * if (posture) .7f else .5f
         val radius = maxOf(MIN_RADII[i], (hi - lo) / 2f + padding)
-        if (radius > MAX_RADII[i]) return null
+        if (radius > fitRadiusLimit(i)) return null
         if (batches.any { batch ->
           val v = batch.map { it[i] }
           quantile(v, .9f) - quantile(v, .1f) > MAX_RADII[i]
         }) return null
-        if (i in 8..13 && medians.max() - medians.min() > MIN_RADII[i]) return null
+        if (posture && medians.max() - medians.min() > MIN_RADII[i] * 1.35f) return null
         centers += center
         radii += if (i == 10) maxOf(MIN_RADII[i], minOf(radius, center * .25f)) else radius
       }

@@ -204,6 +204,9 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   getNotificationHealth(): Promise<NativeNotificationHealth>;
   clearKeyboardLearning(): Promise<boolean>;
   getKeyboardSuggestions(prefix: string, limit?: number): Promise<Array<{ token: string; count: number }>>;
+  setFederatedKeyboardEnabled(enabled: boolean): Promise<boolean>;
+  setFederatedKeyboardEndpoint(endpoint: string, apiKey?: string | null): Promise<boolean>;
+  syncFederatedKeyboard(): Promise<Record<string, unknown>>;
   getAmbientHistory(limit?: number): Promise<NativeHistoryRecord[]>;
   getAmbientConfig(): Promise<Record<string, unknown>>;
   setAmbientConfig(minVolumeFraction: number, maxVolumeFraction: number, leaveHeadphonesAlone: boolean): Promise<boolean>;
@@ -225,6 +228,8 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   saveFocusTimetable(entries: Array<Record<string, unknown>>, validFrom: string, validUntil: string): Promise<Record<string, unknown>>;
   skipFocusPrediction(id: string): Promise<boolean>;
   clearFocusLearning(): Promise<boolean>;
+  saveFocusPlace(): Promise<Record<string, unknown>>;
+  clearFocusPlace(): Promise<Record<string, unknown>>;
   startService(service: string): Promise<boolean>;
   stopService(service: string): Promise<boolean>;
 }

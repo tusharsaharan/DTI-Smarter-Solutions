@@ -60,7 +60,7 @@ export const permissionList: PermissionInfo[] = [
   {
     key: 'location',
     title: 'Location',
-    why: 'To recognise places like college or the library. Without it, Wi-Fi names are used instead.',
+    why: 'To recognise the campus you save. A matching saved Wi-Fi network can help when Android provides it.',
     powers: ['focus', 'volume'],
     intent: null,
   },

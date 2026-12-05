@@ -8,7 +8,7 @@
 
 ## Process Overview
 
-![Attune Five Stages of Design Thinking](diagrams/design-thinking-stages.png)
+![Attune Five Stages of Design Thinking](images/design-thinking-stages.png)
 
 Attune was developed by executing all five Design Thinking stages iteratively. Rather than treating smartphone distractions as disconnected settings, the team unified five ambient-intelligence capabilities into one real, installable Android application around a single loop: **Sense -> Understand -> Adapt -> Protect -> Care**.
 
