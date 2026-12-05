@@ -3,7 +3,7 @@ import { Linking, PermissionsAndroid, Platform, View } from 'react-native';
 import { BellOff, BellRing, Calendar, MapPin, Moon, Pause, Smartphone, Undo2, Footprints, type LucideIcon } from 'lucide-react-native';
 import { control, radius, space, useTheme } from '@/theme';
 import { Button, Card, EmptyState, PressableScale, PrivacyCard, Reveal, Ring, Screen, SectionHeader, Switch, Text } from '@/ui';
-import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { FeatureHero } from '@/components/FeatureHero';
 import { FocusLearning } from '@/components/FocusLearning';
 import { useAttune } from '@/state/store';
 import { refreshFocusState } from '@/state/focusActions';
@@ -169,7 +169,7 @@ export default function FocusScreen() {
   ];
 
   return (
-    <Screen back title="Smart Focus" eyebrow={featureEyebrow('focus')} eyebrowColor={a.text} hero={<FeatureHero feature="focus" onGrant={grant} personaNote="and everyone with a lecture, a deadline and a phone that will not stop" />}>
+    <Screen compact back title="Smart Focus" hero={<FeatureHero feature="focus" onGrant={grant} />}>
       <FocusLearning>
       {focus?.warningNeedsRepair ? <Button label="Open warning notification settings" variant="secondary" onPress={() => void repairWarning()} /> : null}
       <Reveal>

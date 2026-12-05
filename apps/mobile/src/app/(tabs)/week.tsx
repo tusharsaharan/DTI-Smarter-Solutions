@@ -88,13 +88,10 @@ export default function Week() {
   const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'am' : 'pm'}`;
 
   return (
-    <Screen title="A little perspective" eyebrow="Care" bottomInset={TAB_BAR_SPACE}>
-      <Text variant="callout" tone="secondary">
-        Attention totals cover {week.days} recorded {week.days === 1 ? 'day' : 'days'} on this phone. Unmatched foreground time remains unknown.
-      </Text>
+    <Screen title="Activity" compact bottomInset={TAB_BAR_SPACE}>
       {week.days > 1 && (
-        <Text variant="story">
-          This period: {minutes(week.attendedMin)} attended from {minutes(week.screenOnMin)} foreground, with {minutes(week.unknownMin)} unknown.
+        <Text variant="callout" tone="secondary">
+          {week.days} recorded days · {minutes(week.attendedMin)} attended · {minutes(week.unknownMin)} unknown
         </Text>
       )}
       {/* Attention */}

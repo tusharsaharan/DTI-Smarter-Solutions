@@ -111,7 +111,7 @@ export function GazeCalibration({ enabled }: { enabled: boolean }) {
           <Text variant="caption" tone="secondary">Step {status.stepIndex + 1} of {status.stepCount} · 10 seconds each</Text>
           <Text variant="title3">{step.title}</Text>
           <Text variant="callout" tone="secondary">{step.instruction}</Text>
-          <Text variant="callout" tone="secondary">Blink normally. Hold your gaze for the full 10 seconds after tapping Start. A completion vibration marks the end; ignore the brief tap vibration.</Text>
+          <Text variant="callout" tone="secondary">Blink normally. Hold until the completion vibration.</Text>
           {status.state === 'collecting' ? (
             <Text variant="numeral" tabular>{Math.ceil(status.remainingMs / 1000)} seconds left</Text>
           ) : status.state === 'finalizing' ? (
@@ -128,9 +128,9 @@ export function GazeCalibration({ enabled }: { enabled: boolean }) {
       ) : (
         <>
           <Text variant="callout" tone="secondary">
-            {status?.calibrated ? 'A personal calibration is saved on this phone. It applies near the position you checked; unfamiliar positions stay uncertain.' : 'Teach the camera your normal screen-reading position, then check fresh reading and three off-screen directions. Allow about two minutes.'}
+            {status?.calibrated ? 'Calibration saved for this phone position.' : 'Follow the gaze targets. About two minutes.'}
           </Text>
-          {status?.state === 'complete' && <Text variant="callout">Your guided checks passed. This is a personal setup check, not a measured accuracy rating.</Text>}
+          {status?.state === 'complete' && <Text variant="callout">Guided checks passed.</Text>}
           {status?.reason && <Text variant="callout" tone="secondary">{REASONS[status.reason] ?? 'The check could not finish. Please start again.'}</Text>}
           {!enabled && <Text variant="caption" tone="secondary">Turn on True Screen Time to start.</Text>}
           {enabled && !status?.cameraReady && <Text variant="caption" tone="secondary">Waiting for the camera. Check camera permission and keep this page open.</Text>}

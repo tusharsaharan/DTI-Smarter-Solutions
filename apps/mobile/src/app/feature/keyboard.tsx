@@ -3,7 +3,7 @@ import { Linking, TextInput, View, useWindowDimensions } from 'react-native';
 import { Keyboard as KeyboardIcon, Sparkles } from 'lucide-react-native';
 import { control, layout, radius, space, type, useTheme } from '@/theme';
 import { Button, Card, Chip, EmptyState, PrivacyCard, Reveal, Screen, SectionHeader, Switch, Text } from '@/ui';
-import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { FeatureHero } from '@/components/FeatureHero';
 import { setState, useAttune } from '@/state/store';
 import { ago, percent } from '@/lib/format';
 import { tokenize } from '@/features/keyboard/hinglish';
@@ -17,6 +17,11 @@ function openKeyboardSettings() {
   } catch {
     fallback();
   }
+}
+
+async function switchKeyboard() {
+  const opened = await getAttuneNative()?.showKeyboardPicker?.().catch(() => false);
+  if (!opened) openKeyboardSettings();
 }
 
 export default function KeyboardScreen() {
@@ -60,7 +65,7 @@ export default function KeyboardScreen() {
   };
 
   return (
-    <Screen back title="Attune Keyboard" eyebrow={featureEyebrow('keyboard')} eyebrowColor={a.text} hero={<FeatureHero feature="keyboard" onGrant={openKeyboardSettings} personaNote="and everyone who types Hinglish without being corrected" />}>
+    <Screen compact back title="Attune Keyboard" hero={<FeatureHero feature="keyboard" onGrant={openKeyboardSettings} />}>
       <SectionHeader title="This week" />
       <Reveal>
         <Card>
@@ -188,7 +193,9 @@ export default function KeyboardScreen() {
         </Card>
       </Reveal>
 
-      <Button label="Set as system keyboard" color={a.base} full onPress={openKeyboardSettings} icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />} />
+      <Button label="Switch keyboard" full onPress={switchKeyboard} icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />} />
+      <Text variant="caption" tone="secondary">Hold Attune’s space bar to switch while typing.</Text>
+      <Button label="Manage keyboards" variant="secondary" full onPress={openKeyboardSettings} />
       <Button label="Delete learned keyboard data" color={a.base} full onPress={deleteLearning} />
 
       <PrivacyCard

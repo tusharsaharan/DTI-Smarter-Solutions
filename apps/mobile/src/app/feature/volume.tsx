@@ -4,7 +4,7 @@ import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
 import { Headphones, Minus, Mic, MicOff, Plus, Volume2 } from 'lucide-react-native';
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
-import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { FeatureHero } from '@/components/FeatureHero';
 import { AmbientProfiles } from '@/components/AmbientProfiles';
 import { useAttune } from '@/state/store';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
@@ -73,13 +73,12 @@ export default function VolumeScreen() {
 
   return (
     <Screen
+      compact
       title="Ambient Volume"
-      eyebrow={featureEyebrow('volume')}
-      eyebrowColor={accent.text}
       back
       bottomInset={space[4]}
       hero={
-        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(mic)} personaNote="whose phone rang loudest in the quietest room">
+        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(mic)}>
           <View style={{ marginTop: space[4], gap: space[2] }} accessible accessibilityLabel={last ? `${last.db} decibels, ${ENV_LABEL[last.environment]}` : 'No noise reading yet'}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
               <Text

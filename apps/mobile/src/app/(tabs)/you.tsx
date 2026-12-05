@@ -42,13 +42,7 @@ export default function You() {
   const dot = (s: PermissionStatus) => (s === 'granted' ? c.success : s === 'denied' ? c.danger : c.textTertiary);
 
   return (
-    <Screen title="You" eyebrow="Attune" bottomInset={TAB_BAR_SPACE}>
-      <Reveal index={0}>
-        <Text variant="body" tone="secondary">
-          No account, no profile. Attune works for you on this phone and nowhere else.
-        </Text>
-      </Reveal>
-
+    <Screen title="Settings" compact bottomInset={TAB_BAR_SPACE}>
       <SectionHeader title="Features" />
       <Reveal index={1}>
         <Card>
@@ -94,9 +88,6 @@ export default function You() {
             );
           })}
         </Card>
-        <Text variant="callout" tone="tertiary" style={{ marginTop: space[4] }}>
-          Tap a row to open the matching Android settings screen.
-        </Text>
       </Reveal>
 
       <SectionHeader title="Privacy" />
@@ -104,10 +95,10 @@ export default function You() {
         <Card>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space[3], marginBottom: space[4] }}>
             <ShieldCheck size={control.icon} color={c.success} strokeWidth={control.stroke} />
-            <Text variant="title3" style={{ flex: 1, minWidth: 0 }}>Your personal data stays here</Text>
+            <Text variant="title3" style={{ flex: 1, minWidth: 0 }}>On-device processing</Text>
           </View>
           <Text variant="callout" tone="secondary">
-            Messages, typing, audio and camera frames are processed on the device and never uploaded. Only anonymous model updates may be shared, and only if you join.
+            Messages, typing, audio and video stay on this phone. Model updates are opt-in.
           </Text>
           <Row
             last
@@ -124,7 +115,7 @@ export default function You() {
         <Card>
           <Text variant="heroCompact">Attune</Text>
           <Text variant="callout" tone="secondary" style={{ marginTop: space[3] }}>
-            DTI Project, Design Thinking. Same phone, just a bit smarter.
+            Design Thinking and Innovation project.
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginTop: space[5] }}>
             {TEAM.map((n) => (

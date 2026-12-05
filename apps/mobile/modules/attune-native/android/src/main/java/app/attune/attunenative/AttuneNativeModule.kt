@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import app.attune.attunenative.attention.CameraAttentionRuntime
 import app.attune.attunenative.attention.GazeCalibrationRuntime
 import app.attune.attunenative.attention.UsageStatsAttentionClassifier
@@ -92,6 +93,13 @@ class AttuneNativeModule : Module() {
     AsyncFunction("openSettings") { setting: String ->
       openSettings(setting)
     }
+
+    AsyncFunction("showKeyboardPicker") {
+      val activity = appContext.currentActivity ?: return@AsyncFunction false
+      val manager = activity.getSystemService(InputMethodManager::class.java) ?: return@AsyncFunction false
+      manager.showInputMethodPicker()
+      true
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("getNotificationRecords") { limit: Int? ->
       historyStore().notificationRecords(limit ?: 100).map { it.toMap() }

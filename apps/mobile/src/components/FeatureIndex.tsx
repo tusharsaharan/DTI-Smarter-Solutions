@@ -1,52 +1,43 @@
-import { View, useWindowDimensions } from 'react-native';
+import { View } from 'react-native';
 import { router } from 'expo-router';
-import { control, featureOrder, features, space, useTheme, type FeatureKey } from '@/theme';
+import { Bell, ChevronRight, Eye, Keyboard, Moon, Volume2 } from 'lucide-react-native';
+import { control, featureOrder, features, radius, space, useTheme, type FeatureKey } from '@/theme';
 import { useAttune } from '@/state/store';
-import { EditorialLink, EditorialTitle, Text } from '@/ui';
-import { editorialIndexWidth } from '@/ui/editorialMotion';
-import { featureIndexPresentation, latestPriority } from './featureIndexPresentation';
+import { PressableScale, Text } from '@/ui';
 
-/** A numbered editorial index. Identity stays legible even when every native feature is off. */
+const icons = { notify: Bell, keyboard: Keyboard, focus: Moon, attention: Eye, volume: Volume2 };
+
 export function FeatureIndex() {
   return (
-    <View style={{ gap: space[5], marginTop: space[2] }}>
-      <Text variant="overline" uppercase tone="tertiary">On this phone</Text>
-      <EditorialTitle variant="story">Five ways to adapt.</EditorialTitle>
-      <View>
-        {featureOrder.map((key) => <FeatureIndexRow key={key} featureKey={key} />)}
-      </View>
+    <View style={{ gap: space[3] }}>
+      {featureOrder.map((key) => <FeatureIndexRow key={key} featureKey={key} />)}
     </View>
   );
 }
 
 function FeatureIndexRow({ featureKey }: { featureKey: FeatureKey }) {
-  const { c } = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { c, feature } = useTheme();
   const status = useAttune((s) => s.features[featureKey]);
-  const top = useAttune((s) => featureKey === 'notify' ? latestPriority(s.notifications) : null);
   const meta = features[featureKey];
-  const { enabled, mode, preview, index, accessibilityLabel } = featureIndexPresentation(featureKey, status, top);
+  const Icon = icons[featureKey];
+  const state = !status.enabled ? 'Off' : status.mode === 'full' ? 'On' : status.mode === 'off' ? 'Inactive' : 'Limited';
 
   return (
-    <EditorialLink onPress={() => router.push(`/feature/${featureKey}` as never)}
-      accessibilityLabel={accessibilityLabel}
-      accessibilityHint={`Opens ${meta.name}.`}
+    <PressableScale onPress={() => router.push(`/feature/${featureKey}` as never)}
+      accessibilityRole="button"
+      accessibilityLabel={`${meta.name}, ${state}`}
       testID={`feature-index-${featureKey}`}
-      style={{ paddingTop: space[5], gap: space[4] }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space[3], paddingTop: space[2] }}>
-        <Text variant="numeral" tone="tertiary" style={{ minWidth: editorialIndexWidth(index, fontScale), paddingTop: space[2] }}>
-          {index}
-        </Text>
-        <View style={{ flex: 1, minWidth: 0, gap: space[3] }}>
-          <Text variant="indexTitle">{meta.name}</Text>
-          <Text variant="callout" tone="secondary">{status.headline}</Text>
-          {preview && <Text variant="callout" tone="secondary" numberOfLines={2}>{preview}</Text>}
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], alignItems: 'center', paddingBottom: space[2] }}>
-            <View style={{ width: control.dot, height: control.dot, borderRadius: control.dot, backgroundColor: enabled ? c.success : c.textTertiary }} />
-            <Text variant="caption" tone="tertiary">{mode}</Text>
-          </View>
-        </View>
+      style={{
+        minHeight: control.touchTarget, flexDirection: 'row', alignItems: 'center', gap: space[4],
+        backgroundColor: c.surface, borderRadius: radius.md, borderColor: c.border,
+        borderWidth: control.hairline, paddingVertical: space[3], paddingHorizontal: space[4],
+      }}>
+      <Icon size={control.icon} color={feature(featureKey).text} strokeWidth={control.stroke} />
+      <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
+        <Text variant="bodyMedium">{meta.name}</Text>
+        <Text variant="caption" tone="secondary">{state}</Text>
       </View>
-    </EditorialLink>
+      <ChevronRight size={control.iconSmall} color={c.textSecondary} strokeWidth={control.stroke} />
+    </PressableScale>
   );
 }

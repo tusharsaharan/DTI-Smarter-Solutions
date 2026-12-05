@@ -182,6 +182,7 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   gazeCalibration(action: 'status' | 'begin' | 'collect' | 'confirm' | 'cancel' | 'delete'): Promise<GazeCalibrationStatus>;
   checkPermission(permission: string): Promise<boolean>;
   openSettings(setting: string): Promise<boolean>;
+  showKeyboardPicker?(): Promise<boolean>;
   getNotificationRecords(limit?: number): Promise<NotificationRankedEvent[]>;
   clearNotificationRecords(): Promise<boolean>;
   deleteNotificationRecord(id: string): Promise<boolean>;

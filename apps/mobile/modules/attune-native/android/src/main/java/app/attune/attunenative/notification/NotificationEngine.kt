@@ -175,7 +175,7 @@ class NotificationEngine private constructor(private val context: Context) {
         when {
           !inbox.upsert(candidate) -> keep("inbox_storage_unavailable")
           !isCurrent() || !runCatching {
-            postPriority(candidate, notification.contentIntent, score, alert, notification.visibility)
+            postPriority(candidate, notification.contentIntent, alert, notification.visibility)
           }.getOrDefault(false) -> {
             inbox.remove(candidate.id)
             keep("attune_repost_unavailable")
@@ -683,7 +683,6 @@ class NotificationEngine private constructor(private val context: Context) {
   private fun postPriority(
     entry: InboxEntry,
     contentIntent: PendingIntent?,
-    score: NotificationScore,
     alert: Boolean,
     sourceVisibility: Int
   ): Boolean {
@@ -692,13 +691,13 @@ class NotificationEngine private constructor(private val context: Context) {
     val channel = if (alert) AttuneNotificationChannels.PRIORITY else AttuneNotificationChannels.PRIORITY_QUIET
     if (!AttuneNotificationChannels.isEnabled(context, channel)) return false
     val app = entry.appLabel ?: entry.packageName
-    val title = entry.chatName ?: app
+    val title = entry.chatName ?: entry.sender ?: app
     val body = if (entry.isGroup && !entry.sender.isNullOrBlank()) "${entry.sender}: ${entry.text}" else entry.text
     val builder = builder(channel)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(Notification.BigTextStyle().bigText(body))
-      .setSubText("$app · ${NotificationReasonFormatter.forScore(score)}")
+      .setSubText(app)
       .setContentIntent(contentIntent)
       .setAutoCancel(true)
       .setOnlyAlertOnce(!alert)

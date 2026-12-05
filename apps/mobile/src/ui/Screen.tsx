@@ -8,7 +8,6 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { PressableScale } from './PressableScale';
@@ -16,6 +15,7 @@ import { Text } from './Text';
 import { useMotionPreference } from './useMotionPreference';
 import { EditorialTitle } from './EditorialTitle';
 import { editorialCollapseDistance } from './editorialMotion';
+import { useScreenBack } from './useScreenBack';
 
 export interface ScreenProps {
   title: string;
@@ -23,6 +23,7 @@ export interface ScreenProps {
   eyebrow?: string;
   eyebrowColor?: string;
   back?: boolean;
+  compact?: boolean;
   /** Right-side header slot (icon button). */
   action?: ReactNode;
   /** Extra space at the bottom (e.g. above the tab bar). */
@@ -38,7 +39,8 @@ const contentWidth = layout.maxContent + layout.gutter * 2;
 /**
  * Standard page: an editorial title with a quiet, opaque compact header on scroll.
  */
-export function Screen({ title, eyebrow, eyebrowColor, back, action, bottomInset = 0, hero, children }: ScreenProps) {
+export function Screen({ title, eyebrow, eyebrowColor, back, compact = false, action, bottomInset = 0, hero, children }: ScreenProps) {
+  const goBack = useScreenBack(back ? '/' : null);
   const { c } = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -76,7 +78,7 @@ export function Screen({ title, eyebrow, eyebrowColor, back, action, bottomInset
           paddingBottom: insets.bottom + space[9] + bottomInset,
         }}
       >
-        <Animated.View onLayout={(event) => {
+        {!compact && <Animated.View onLayout={(event) => {
           // Reanimated's layout-dependent value is intentionally written from the layout callback.
           // eslint-disable-next-line react-hooks/immutability
           collapse.value = editorialCollapseDistance(event.nativeEvent.layout.height);
@@ -89,7 +91,7 @@ export function Screen({ title, eyebrow, eyebrowColor, back, action, bottomInset
           <EditorialTitle>
             {title}
           </EditorialTitle>
-        </Animated.View>
+        </Animated.View>}
         {hero && <View style={{ width: '100%', maxWidth: contentWidth, alignSelf: 'center' }}>{hero}</View>}
         <View style={{ width: '100%', maxWidth: contentWidth, alignSelf: 'center', paddingHorizontal: layout.gutter, gap: layout.sectionGap }}>{children}</View>
       </Animated.ScrollView>
@@ -97,9 +99,10 @@ export function Screen({ title, eyebrow, eyebrowColor, back, action, bottomInset
       {/* Compact header */}
       <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: headerH }}>
         <Animated.View
+          pointerEvents="none"
           style={[
             { position: 'absolute', inset: 0, backgroundColor: c.bg, borderBottomWidth: control.hairline, borderBottomColor: c.border },
-            headerBg,
+            !compact && headerBg,
           ]}
         />
         <View
@@ -117,16 +120,16 @@ export function Screen({ title, eyebrow, eyebrowColor, back, action, bottomInset
             <View style={{ width: control.touchTarget }}>
               <PressableScale
                 accessibilityLabel="Back"
-                onPress={() => router.back()}
+                onPress={goBack}
                 style={{ width: control.touchTarget, height: control.touchTarget, borderRadius: radius.pill, alignItems: 'flex-start', justifyContent: 'center' }}
               >
                 <ChevronLeft size={control.iconLarge} color={c.text} strokeWidth={control.stroke} />
               </PressableScale>
             </View>
           )}
-          <Animated.View style={[{ flex: 1, minWidth: 0, alignItems: back && !action ? 'flex-start' : 'center' }, compactTitle]}
-            accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <Text variant={width < layout.compactWidth || fontScale > 1 ? 'bodyMedium' : 'title3'} numberOfLines={1}>
+          <Animated.View style={[{ flex: 1, minWidth: 0, alignItems: compact || (back && !action) ? 'flex-start' : 'center' }, !compact && compactTitle]}
+            accessibilityElementsHidden={!compact} importantForAccessibility={compact ? 'auto' : 'no-hide-descendants'}>
+            <Text accessibilityRole="header" variant={width < layout.compactWidth || fontScale > 1 ? 'bodyMedium' : 'title3'} numberOfLines={compact ? 2 : 1}>
               {title}
             </Text>
           </Animated.View>
