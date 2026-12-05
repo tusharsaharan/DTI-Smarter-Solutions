@@ -25,7 +25,6 @@ const STATE_LABEL: Record<RankedNotification['state'], string> = {
 };
 const KEEP_REASON: Record<string, string> = {
   normal_message: 'Normal message: not urgent and not junk, so it stays in the app as usual.',
-  unhandled_bundled_messages: 'Several unread messages arrived together, so the app keeps them as one notification.',
   meaning_uncertain_preserve_original: 'The latest message did not provide enough evidence to reroute it.',
   uncertain_left_in_place: 'Attune was not sure, so it left this where the app put it.',
   within_priority_band: 'Neither urgent nor noise, so it stays in the app.',
