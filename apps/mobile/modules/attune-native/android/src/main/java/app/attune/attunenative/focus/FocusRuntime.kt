@@ -3,15 +3,21 @@ package app.attune.attunenative.focus
 import android.app.NotificationManager
 import android.content.Context
 import android.content.IntentFilter
+import android.database.ContentObserver
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.CalendarContract
 import app.attune.attunenative.AttuneEventHub
 import app.attune.attunenative.context.AndroidContextSnapshotProvider
 import app.attune.attunenative.context.ContextSnapshot
+import app.attune.attunenative.context.FocusActivitySignal
+import app.attune.attunenative.context.FocusPlaceAnchor
+import app.attune.attunenative.context.FocusPlaceSource
 import app.attune.attunenative.dnd.AndroidDndPolicyController
 import app.attune.attunenative.dnd.DndPlatform
+import app.attune.attunenative.dnd.DndPolicySnapshot
 import app.attune.attunenative.dnd.DndRequest
 import app.attune.attunenative.dnd.DndResult
 import app.attune.attunenative.dnd.DndNotificationPolicy
@@ -36,18 +42,21 @@ class FocusRuntime private constructor(private val context: Context) {
   private var state = store.load()
   private val platform = FocusPlatform(context)
   private val controller = AndroidDndPolicyController(context)
-  private val provider = AndroidContextSnapshotProvider(context)
+  private val provider = AndroidContextSnapshotProvider(context, includeCalendarBoundaries = true,
+    includeFocusSignals = true, focusPlace = { state.place })
   private val history by lazy { NativeHistoryStore(context.filesDir.resolve("attune_history.json")) }
   private val handler = Handler(Looper.getMainLooper())
   private var deadlineTask: Runnable? = null
   private var warningCheckTask: Runnable? = null
   private var endTask: Runnable? = null
-  private var scheduledEndAtMs = 0L
-  private var scheduledEndToken: String? = null
+  private val restorationAlarm = FocusRestorationAlarm()
+  private var endAlarmRetryAtMs = 0L
   private var restoreRetryAtMs = 0L
   private var pending: FocusPending? = null
   private var posting: FocusPending? = null
   private var latestPrediction: FocusPrediction? = null
+  private var latestContext: ContextSnapshot? = null
+  private var placeChange = 0L
   private var capturedAtMs = 0L
   private var runtimeStatus = "not_evaluated"
   private var reason = if (store.readFailed) "encrypted_store_unavailable" else "not_evaluated"
@@ -55,6 +64,15 @@ class FocusRuntime private constructor(private val context: Context) {
   private var lastWallMs = System.currentTimeMillis()
   private var lastElapsedMs = SystemClock.elapsedRealtime()
   private var observationGapOwner: String? = null
+  private var calendarWakeAtMs: Long? = null
+  private val calendarRefresh = Runnable { FocusReceiverExecutor.executor.execute { evaluate() } }
+  private val calendarObserver = object : ContentObserver(handler) {
+    override fun onChange(selfChange: Boolean) {
+      handler.removeCallbacks(calendarRefresh)
+      handler.postDelayed(calendarRefresh, 250L)
+    }
+  }
+  private var observingCalendar = false
 
   init {
     // Old notifications/alarms are not evidence that this process showed a fresh warning.
@@ -79,9 +97,9 @@ class FocusRuntime private constructor(private val context: Context) {
     }
   }
 
-  fun status(): Map<String, Any?> = synchronized(LOCK) {
+  fun status(readContextWhenDisabled: Boolean = false): Map<String, Any?> = synchronized(LOCK) {
     evaluateLocked()
-    statusMap()
+    statusMap(if (readContextWhenDisabled && !state.enabled) freshContext() else latestContext)
   }
 
   fun configure(enabled: Boolean, allowPrioritySenders: Boolean = true,
@@ -127,12 +145,16 @@ class FocusRuntime private constructor(private val context: Context) {
 
   /** Deletes timetable + all learning, disables automation, and preserves explicit manual DND. */
   fun clearLearning(): Boolean = synchronized(LOCK) {
+    placeChange++
     invalidatePending("focus_data_cleared")
     cancelFutureEvaluation()
     latestPrediction = null
+    latestContext = null
     capturedAtMs = System.currentTimeMillis()
     val saved = persist(FocusDeletionSafety.reset(state, newId(), ZoneId.systemDefault().id))
     if (!saved) state = state.copy(enabled = false) // Fail closed in this process even if deletion could not be committed.
+    syncCalendarObserver()
+    FocusActivitySignal.setEnabled(context, false)
     if (FocusDeletionSafety.restoreAutomaticOnly(state.owned)) restoreOwned("focus_data_cleared", force = true)
     val complete = FocusDeletionSafety.succeeded(saved, state.owned)
     runtimeStatus = if (!complete) "blocked" else if (state.owned != null) "active" else "disabled"
@@ -143,6 +165,33 @@ class FocusRuntime private constructor(private val context: Context) {
     complete
   }
 
+  fun saveCurrentPlace(): Map<String, Any?> {
+    val revision = synchronized(LOCK) { ++placeChange }
+    val capture = FocusPlaceSource.capture(context)
+    return synchronized(LOCK) {
+      if (revision != placeChange) return@synchronized mapOf("saved" to false, "reason" to "focus_place_changed")
+      val anchor = capture.anchor ?: return@synchronized mapOf("saved" to false, "reason" to capture.reason)
+      changePlace(anchor)
+    }
+  }
+
+  fun clearPlace(): Map<String, Any?> = synchronized(LOCK) {
+    placeChange++
+    changePlace(null)
+  }
+
+  private fun changePlace(place: FocusPlaceAnchor?): Map<String, Any?> {
+    invalidatePending("focus_place_changed")
+    val saved = persist(state.copy(place = place, ruleRevision = newId()))
+    if (saved) {
+      if (state.owned?.origin == "automatic") restoreOwned("focus_place_changed")
+      evaluateLocked()
+    }
+    publish()
+    return mapOf("saved" to saved, "reason" to if (!saved) "focus_state_persist_failed" else
+      if (place == null) "focus_place_removed" else "focus_place_saved")
+  }
+
   fun skipPending(id: String): Boolean = synchronized(LOCK) {
     val warning = pending ?: posting
     val now = System.currentTimeMillis()
@@ -150,7 +199,8 @@ class FocusRuntime private constructor(private val context: Context) {
     if (!FocusCountdownSafety.canSkip(warning, id, now, elapsed)) return@synchronized false
     warning ?: return@synchronized false
     // Skip confirms the warned context, not whatever happens to be on screen one minute later.
-    val sample = FocusSample(newId(), now, warning.prediction.features, false, FocusLabelSource.USER_SKIP)
+    val sample = FocusSample(newId(), now, warning.prediction.features, false, FocusLabelSource.USER_SKIP,
+      decisionKey = warning.prediction.occurrenceKey)
     invalidatePending("prediction_skipped")
     val rows = FocusLearning.usable(state.samples + sample, state.schedule, now)
     val saved = persist(state.copy(samples = rows, model = FocusModel.train(rows, now),
@@ -170,22 +220,22 @@ class FocusRuntime private constructor(private val context: Context) {
     val snapshot = freshContext()
     val now = System.currentTimeMillis()
     val zone = state.schedule?.timeZone ?: state.timeZone
-    val features = FocusFeatures.at(now, zone, FocusTimetable.current(state.schedule, now) != null, snapshot)
-    val sample = FocusSample(newId(), now, features, enabled,
-      if (enabled) FocusLabelSource.USER_ON else FocusLabelSource.USER_OFF)
-    val rows = FocusLearning.usable(state.samples + sample, state.schedule, now)
+    val occurrence = FocusTimetable.current(state.schedule, now)
+    val before = state.owned
     val rulesChanged = (allowPrioritySenders != null && allowPrioritySenders != state.allowPrioritySenders) ||
       (allowRepeatCallers != null && allowRepeatCallers != state.allowRepeatCallers)
-    val saved = persist(state.copy(samples = rows, model = FocusModel.train(rows, now),
+    val settings = state.copy(
       allowPrioritySenders = allowPrioritySenders ?: state.allowPrioritySenders,
       allowRepeatCallers = allowRepeatCallers ?: state.allowRepeatCallers,
       ruleRevision = if (rulesChanged) newId() else state.ruleRevision,
-      cooldownUntilMs = if (!enabled) max(state.cooldownUntilMs, now + SKIP_COOLDOWN_MS) else state.cooldownUntilMs))
+      cooldownUntilMs = if (!enabled) max(state.cooldownUntilMs, now + SKIP_COOLDOWN_MS) else state.cooldownUntilMs)
+    val saved = if (settings != state) persist(settings) else !storageFailed
+    if (!saved && !enabled) state = state.copy(cooldownUntilMs = settings.cooldownUntilMs)
     val result = if (FocusManualSafety.action(enabled, saved) == FocusManualAction.END_OWNED) {
       restoreOwned("manual_dnd_off", force = true) ?: rejected("not_owned_preserving_user_dnd")
     } else if (!saved) rejected("focus_state_persist_failed") else {
       val own = state.owned
-      if (own != null && ownedSnapshotMatches(own)) {
+      if (own != null && own.phase == "active" && ownedSnapshotMatches(own) && !userOverrode(own)) {
         if (persist(state.copy(owned = own.copy(origin = "manual", untilMs = 0, phase = "active", restoreAuthorization = null,
             snapshotAtMs = own.snapshotAtMs.takeIf { it > 0 } ?: sharedSnapshotAt() ?: 0,
             reason = "manual_dnd_on")))) {
@@ -194,11 +244,19 @@ class FocusRuntime private constructor(private val context: Context) {
         } else rejected("focus_state_persist_failed")
       } else acquire("manual", 0, "manual_dnd_on")
     }
+    // A repeated On, a permission failure, and a failed policy write are not new learning evidence.
+    val feedbackSaved = if (result.applied && (if (enabled) before?.origin != "manual" else result.restored)) {
+      val sample = FocusSample(newId(), now, FocusFeatures.at(now, zone, occurrence != null, snapshot), enabled,
+        if (enabled) FocusLabelSource.USER_ON else FocusLabelSource.USER_OFF,
+        decisionKey = occurrence?.key ?: FocusPredictor.calendarOccurrence(snapshot, now)?.key ?: FocusLearning.timeEpisode(now))
+      val rows = FocusLearning.usable(state.samples + sample, state.schedule, now)
+      persist(state.copy(samples = rows, model = FocusModel.train(rows, now)))
+    } else null
     reason = result.reason
     runtimeStatus = if (state.owned != null) "active" else if (state.enabled) "ready" else "disabled"
     scheduleNext(now)
     publish()
-    result.toMap() + mapOf("focus" to statusMap(), "feedbackSaved" to saved)
+    result.toMap() + mapOf("focus" to statusMap(), "feedbackSaved" to feedbackSaved)
   }
 
   fun evaluate() { synchronized(LOCK) { evaluateLocked(); publish() } }
@@ -210,7 +268,10 @@ class FocusRuntime private constructor(private val context: Context) {
         if (pending?.id == token) deadlineLocked(token)
         else { evaluateLocked(); publish() }
       }
-      FocusPlatform.END -> if (state.owned?.id == token) { evaluateLocked(); publish() }
+      FocusPlatform.END -> if (state.owned?.id == token) {
+        restorationAlarm.clear()
+        evaluateLocked(); publish()
+      }
       FocusPlatform.EVALUATE -> if (state.enabled && state.ruleRevision == token) { evaluateLocked(); publish() }
     }
   } }
@@ -232,12 +293,14 @@ class FocusRuntime private constructor(private val context: Context) {
     var elapsed = SystemClock.elapsedRealtime()
     capturedAtMs = now
     latestPrediction = null
+    syncCalendarObserver()
+    FocusActivitySignal.setEnabled(context, state.enabled && !storageFailed)
     if (abs((now - lastWallMs) - (elapsed - lastElapsedMs)) > 2_000L) {
       invalidatePending("clock_changed")
       if (state.owned?.origin == "automatic") restoreOwned("clock_changed")
     }
     lastWallMs = now; lastElapsedMs = elapsed
-    reconcileOwned(now)
+    val ownershipReadable = reconcileOwned(now)
     if (storageFailed) {
       invalidatePending("focus_storage_unavailable")
       runtimeStatus = "blocked"
@@ -245,9 +308,16 @@ class FocusRuntime private constructor(private val context: Context) {
       scheduleOwnedEnd(now)
       return
     }
+    if (!ownershipReadable) {
+      invalidatePending("policy_snapshot_unavailable")
+      runtimeStatus = "blocked"
+      scheduleOwnedEnd(now)
+      return
+    }
     refreshLearning(now)
     if (storageFailed) { runtimeStatus = "blocked"; cancelFutureEvaluation(); return }
     if (!state.enabled) {
+      latestContext = null
       invalidatePending("focus_disabled")
       runtimeStatus = if (state.owned?.policyUpdatePending == true) "blocked" else if (state.owned != null) "active" else "disabled"
       reason = if (state.owned?.policyUpdatePending == true) state.owned?.policyUpdateReason ?: "manual_dnd_policy_update_pending" else
@@ -255,6 +325,23 @@ class FocusRuntime private constructor(private val context: Context) {
       cancelFutureEvaluation(); scheduleOwnedEnd(now)
       return
     }
+    val snapshot = freshContext()
+    latestContext = snapshot
+    now = System.currentTimeMillis()
+    elapsed = SystemClock.elapsedRealtime()
+    capturedAtMs = now
+    calendarWakeAtMs = if (snapshot.calendarAccessGranted) {
+      val boundary = snapshot.calendarAvailability?.nextBoundaryAtMs?.takeIf { it > now }
+      // A process-local observer cannot wake a killed process on a newly edited calendar.
+      minOf(boundary ?: Long.MAX_VALUE, now + CALENDAR_RECHECK_MS)
+    } else null
+    state.owned?.takeIf { it.origin == "automatic" && it.phase == "active" && it.reason == "learned_busy_calendar_prediction" }
+      ?.let { own ->
+        val occurrence = FocusPredictor.calendarOccurrence(snapshot, now)
+        if (occurrence?.endAtMs != own.untilMs || (own.occurrenceKey != null && occurrence?.key != own.occurrenceKey)) {
+          restoreOwned("focus_calendar_changed", force = true)
+        }
+      }
     if (state.owned != null) {
       invalidatePending("owned_dnd_active")
       runtimeStatus = if (state.owned?.policyUpdatePending == true) "blocked" else "active"
@@ -264,10 +351,6 @@ class FocusRuntime private constructor(private val context: Context) {
       scheduleNext(now)
       return
     }
-    val snapshot = freshContext()
-    now = System.currentTimeMillis()
-    elapsed = SystemClock.elapsedRealtime()
-    capturedAtMs = now
     val zone = state.schedule?.timeZone ?: state.timeZone
     val prediction = FocusPredictor.predict(state.schedule, state.model, now, zone, snapshot)
     latestPrediction = prediction
@@ -318,6 +401,19 @@ class FocusRuntime private constructor(private val context: Context) {
 
   private fun freshContext(): ContextSnapshot = runCatching { provider.snapshot() }
     .getOrElse { ContextSnapshot(System.currentTimeMillis(), captureWarnings = listOf("context_capture_failed")) }
+
+  private fun syncCalendarObserver() {
+    val shouldObserve = state.enabled && !storageFailed && provider.hasCalendarAccess()
+    if (shouldObserve == observingCalendar) return
+    if (shouldObserve) {
+      observingCalendar = runCatching {
+        context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendarObserver)
+      }.isSuccess
+    } else {
+      handler.removeCallbacks(calendarRefresh)
+      observingCalendar = !runCatching { context.contentResolver.unregisterContentObserver(calendarObserver) }.isSuccess
+    }
+  }
 
   private fun refreshLearning(now: Long) {
     val rows = FocusLearning.usable(state.samples.filter { it.source != FocusLabelSource.TIMETABLE_PRIOR } +
@@ -397,10 +493,11 @@ class FocusRuntime private constructor(private val context: Context) {
       runtimeStatus = "ready"; scheduleNext(now); publish(); return
     }
     // Visibility/access/clock/source checks above happen before removing the warning and writing.
-    val result = acquire("automatic", warning.prediction.endAtMs, warning.prediction.reason) {
+    val result = acquire("automatic", warning.prediction.endAtMs, warning.prediction.reason, warning.prediction.occurrenceKey) {
+      val currentSnapshot = freshContext()
       val decisionNow = System.currentTimeMillis()
       val current = FocusPredictor.predict(state.schedule, state.model, decisionNow,
-        state.schedule?.timeZone ?: state.timeZone, snapshot)
+        state.schedule?.timeZone ?: state.timeZone, currentSnapshot)
       pending?.id == token && FocusCountdownSafety.check(warning, token, decisionNow, SystemClock.elapsedRealtime(),
         state.enabled && !storageFailed, platform.warningVisible(token), controller.hasPolicyAccess(), state.ruleRevision, current) == FocusDeadline.APPLY
     }
@@ -410,26 +507,35 @@ class FocusRuntime private constructor(private val context: Context) {
     scheduleNext(now); publish()
   }
 
-  private fun acquire(origin: String, untilMs: Long, predictionReason: String, canWrite: () -> Boolean = { true }): DndResult {
+  private fun acquire(origin: String, untilMs: Long, predictionReason: String, occurrenceKey: String? = null,
+    canWrite: () -> Boolean = { true }): DndResult {
     if (storageFailed) return rejected("focus_state_persist_failed")
     if (!controller.hasPolicyAccess()) return rejected("policy_access_required")
     // ALL is a necessary precondition, not proof of ownership. Acquisition also requires no
     // pre-existing Attune snapshot and a persisted intent followed by its exact snapshot identity.
     if (controller.currentFilter() != NotificationManager.INTERRUPTION_FILTER_ALL) return rejected("preexisting_dnd_preserved")
-    if (sharedSnapshotAt() != null || state.owned != null) return rejected("unrelated_dnd_snapshot_preserved")
+    val existingSnapshot = runCatching { controller.readPolicySnapshot() }
+      .getOrElse { return rejected("policy_snapshot_unavailable") }
+    if (existingSnapshot != null || state.owned != null) return rejected("unrelated_dnd_snapshot_preserved")
     val targetPolicy = desiredPolicyKey() ?: return rejected("policy_snapshot_unavailable")
-    val own = writeExpectation(FocusOwnedSession(newId(), origin, untilMs, System.currentTimeMillis(), reason = predictionReason),
+    val own = writeExpectation(FocusOwnedSession(newId(), origin, untilMs, System.currentTimeMillis(),
+      reason = predictionReason, occurrenceKey = occurrenceKey),
       "prepared", NotificationManager.INTERRUPTION_FILTER_PRIORITY, targetPolicy)
     if (!persist(state.copy(owned = own))) return rejected("focus_ownership_persist_failed")
+    // The native expiry must survive the process before any automatic policy/filter write.
+    if (origin == "automatic" && !armEndAlarm(own.untilMs, own.id)) {
+      persist(state.copy(owned = null))
+      return rejected("dnd_restoration_alarm_unavailable")
+    }
     val beforePolicy = currentPolicyKey()
     val result = controller.apply(request(true, own.id, NotificationManager.INTERRUPTION_FILTER_ALL)) {
       FocusChangeSafety.writeWindowOpen(own, System.currentTimeMillis()) && canWrite()
     }
     val settled = settleExpectation(own, result, beforePolicy)
-    val at = sharedSnapshotAt()
-    if (at != null && ownedSnapshotMatches(own)) {
+    val snapshot = runCatching { matchedSnapshot(own) }.getOrNull()
+    if (snapshot != null) {
       // On partial failure retain ownership of the rollback snapshot, so restoration can retry.
-      val next = settled.copy(snapshotAtMs = at, appliedPolicyKey = if (result.applied) currentPolicyKey() ?: targetPolicy else null,
+      val next = settled.copy(snapshotAtMs = snapshot.capturedAtMs, appliedPolicyKey = if (result.applied) currentPolicyKey() ?: targetPolicy else null,
         phase = if (result.applied) "active" else "restoring")
       persist(state.copy(owned = next))
     } else if (!result.snapshotPresent) {
@@ -441,13 +547,16 @@ class FocusRuntime private constructor(private val context: Context) {
     return result
   }
 
-  private fun reconcileOwned(now: Long) {
-    val own = state.owned ?: return
-    if (!ownedSnapshotMatches(own)) {
+  private fun reconcileOwned(now: Long): Boolean {
+    val own = state.owned ?: return true
+    val match = runCatching { matchedSnapshot(own) }.getOrElse {
+      return false
+    }
+    if (match == null) {
       // Someone else's snapshot, or a crash before a system write: never call disable on it.
       persist(state.copy(owned = null))
       reason = "owned_snapshot_no_longer_present"
-      return
+      return true
     }
     if (own.phase == "updating" && own.origin == "manual") {
       // Completing a requested exception edit must not restore ALL and end a manual session.
@@ -465,11 +574,16 @@ class FocusRuntime private constructor(private val context: Context) {
       if (clearMatchedSnapshot(own)) persist(state.copy(owned = null))
       reason = "user_dnd_override_preserved"
     }
+    return true
   }
 
   private fun restoreOwned(restoreReason: String, force: Boolean = false): DndResult? {
     val own = state.owned ?: return null
-    if (!ownedSnapshotMatches(own)) {
+    val match = runCatching { matchedSnapshot(own) }.getOrElse {
+      restoreRetryAtMs = System.currentTimeMillis() + RESTORE_RETRY_MS
+      return rejected("policy_snapshot_unavailable")
+    }
+    if (match == null) {
       persist(state.copy(owned = null))
       return rejected("not_owned_preserving_user_dnd")
     }
@@ -482,7 +596,7 @@ class FocusRuntime private constructor(private val context: Context) {
     // even when storage failed: reducing our own DND effect is not a new automatic action.
     val beforeFilter = controller.currentFilter()
     val beforePolicy = currentPolicyKey()
-    val restorePolicy = sharedPolicy()?.let(::policyKey)
+    val restorePolicy = policyKey(match.policy)
     // The earlier observation can race a user change. Validate these exact write baselines
     // against the original phase, before "restoring" broadens the accepted recovery states.
     if (userOverrode(own, beforeFilter, beforePolicy, restorePolicy)) {
@@ -490,12 +604,12 @@ class FocusRuntime private constructor(private val context: Context) {
       return rejected("user_dnd_override_preserved")
     }
     val writing = writeExpectation(FocusRestorationSafety.prepare(own.copy(
-      snapshotAtMs = own.snapshotAtMs.takeIf { it > 0 } ?: sharedSnapshotAt() ?: 0)),
+      snapshotAtMs = own.snapshotAtMs.takeIf { it > 0 } ?: match.capturedAtMs)),
       "restoring", NotificationManager.INTERRUPTION_FILTER_ALL, restorePolicy)
     // Restoring reduces our owned effect. Retain its intent in memory even when storage fails;
     // new acquisition/update writes still require durable preparation.
     if (!persist(state.copy(owned = writing))) state = state.copy(owned = writing)
-    if (beforeFilter == null || beforePolicy == null || restorePolicy == null) {
+    if (beforeFilter == null || beforePolicy == null) {
       reason = "dnd_restore_pending"
       restoreRetryAtMs = System.currentTimeMillis() + RESTORE_RETRY_MS
       return rejected("dnd_restore_pending")
@@ -566,26 +680,18 @@ class FocusRuntime private constructor(private val context: Context) {
     return false
   }
 
-  private fun sharedSnapshotAt(): Long? = runCatching {
-    val prefs = context.getSharedPreferences("attune_dnd_policy_snapshot", Context.MODE_PRIVATE)
-    if (prefs.contains("interruption_filter") && prefs.contains("captured_at_ms")) prefs.getLong("captured_at_ms", 0L) else null
-  }.getOrNull()
+  private fun sharedSnapshotAt(): Long? = runCatching { controller.readPolicySnapshot()?.capturedAtMs }.getOrNull()
 
-  private fun ownedSnapshotMatches(own: FocusOwnedSession): Boolean = runCatching {
-    val prefs = context.getSharedPreferences("attune_dnd_policy_snapshot", Context.MODE_PRIVATE)
-    FocusOwnershipSafety.matches(own.attemptedAtMs, own.snapshotAtMs, own.phase, sharedSnapshotAt(),
-      prefs.getInt("interruption_filter", NotificationManager.INTERRUPTION_FILTER_UNKNOWN), own.id, prefs.getString("owner_id", null))
-  }.getOrDefault(false)
-
-  private fun clearMatchedSnapshot(own: FocusOwnedSession): Boolean {
-    if (!ownedSnapshotMatches(own)) return false
-    return runCatching {
-      val editor = context.getSharedPreferences("attune_dnd_policy_snapshot", Context.MODE_PRIVATE).edit()
-      listOf("interruption_filter", "priority_categories", "priority_call_senders", "priority_message_senders",
-        "suppressed_visual_effects", "priority_conversation_senders", "captured_at_ms", "owner_id").forEach(editor::remove)
-      editor.commit()
-    }.getOrDefault(false)
+  private fun matchedSnapshot(own: FocusOwnedSession): DndPolicySnapshot? = controller.readPolicySnapshot()?.takeIf {
+    FocusOwnershipSafety.matches(own.attemptedAtMs, own.snapshotAtMs, own.phase, it.capturedAtMs,
+      it.interruptionFilter, own.id, it.ownerId)
   }
+
+  private fun ownedSnapshotMatches(own: FocusOwnedSession): Boolean =
+    runCatching { matchedSnapshot(own) != null }.getOrDefault(false)
+
+  private fun clearMatchedSnapshot(own: FocusOwnedSession): Boolean =
+    runCatching { matchedSnapshot(own)?.let(controller::clearPolicySnapshot) == true }.getOrDefault(false)
 
   private fun implicitZenMode(): Boolean = DndPlatform.modeFor(Build.VERSION.SDK_INT,
     context.applicationInfo.targetSdkVersion) == DndPlatform.PLATFORM_MANAGED_AUTOMATIC_ZEN_RULE
@@ -599,15 +705,18 @@ class FocusRuntime private constructor(private val context: Context) {
   }.getOrNull()
 
   private fun userOverrode(own: FocusOwnedSession, filter: Int? = controller.currentFilter(),
-    policy: String? = currentPolicyKey(), priorPolicy: String? = sharedPolicy()?.let(::policyKey)): Boolean =
-    observationGapOwner == own.id || FocusOwnershipSafety.baselineOverride(own, implicitZenMode(), filter, policy, priorPolicy)
+    policy: String? = currentPolicyKey(), priorPolicy: String? = sharedPolicy()?.let(::policyKey)): Boolean {
+    if (observationGapOwner == own.id) return true
+    if (implicitZenMode()) {
+      if (own.phase != "active") return false
+      val observed = controller.currentOwnedFilter() ?: return false
+      return observed != NotificationManager.INTERRUPTION_FILTER_PRIORITY ||
+        (own.appliedPolicyKey != null && policy != null && own.appliedPolicyKey != policy)
+    }
+    return FocusOwnershipSafety.baselineOverride(own, false, filter, policy, priorPolicy)
+  }
 
-  private fun sharedPolicy(): DndNotificationPolicy? = runCatching {
-    val prefs = context.getSharedPreferences("attune_dnd_policy_snapshot", Context.MODE_PRIVATE)
-    if (!prefs.contains("interruption_filter")) return null
-    DndNotificationPolicy(prefs.getInt("priority_categories", 0), prefs.getInt("priority_call_senders", 0),
-      prefs.getInt("priority_message_senders", 0), prefs.getInt("suppressed_visual_effects", 0), prefs.getInt("priority_conversation_senders", 0))
-  }.getOrNull()
+  private fun sharedPolicy(): DndNotificationPolicy? = runCatching { controller.readPolicySnapshot()?.policy }.getOrNull()
 
   private fun policyKey(policy: DndNotificationPolicy): String = listOf(policy.priorityCategories, policy.priorityCallSenders,
     policy.priorityMessageSenders, policy.suppressedVisualEffects, policy.priorityConversationSenders).joinToString(",")
@@ -670,8 +779,9 @@ class FocusRuntime private constructor(private val context: Context) {
 
   private fun scheduleNext(now: Long) {
     if (state.enabled && !storageFailed) {
-      val next = FocusTimetable.nextBoundary(state.schedule, now, state.model.positiveFeedbackCount >= 3,
-        state.schedule?.timeZone ?: state.timeZone)
+      val next = listOfNotNull(calendarWakeAtMs?.takeIf { it > now },
+        FocusTimetable.nextBoundary(state.schedule, now, state.model.positiveFeedbackCount >= 3,
+          state.schedule?.timeZone ?: state.timeZone)).minOrNull()
       if (next != null) {
         if (!platform.schedule(FocusPlatform.EVALUATE, next, state.ruleRevision)) {
           invalidatePending("native_wakeup_unavailable"); runtimeStatus = "blocked"
@@ -685,22 +795,34 @@ class FocusRuntime private constructor(private val context: Context) {
     val own = state.owned
     if (own == null || (own.origin == "manual" && own.phase == "active")) {
       endTask?.let(handler::removeCallbacks); endTask = null
-      scheduledEndAtMs = 0; scheduledEndToken = null
+      restorationAlarm.clear(); endAlarmRetryAtMs = 0
       platform.cancel(FocusPlatform.END); return
     }
     val at = if (own.phase == "restoring" || own.untilMs <= now)
       max(now + 1_000L, restoreRetryAtMs.takeIf { it > 0 } ?: (now + RESTORE_RETRY_MS)) else own.untilMs
-    if (scheduledEndAtMs == at && scheduledEndToken == own.id && endTask != null) return
+    val armed = restorationAlarm.armed(at, own.id)
+    if (armed && endTask != null) return
+    if (!armed && now < endAlarmRetryAtMs && endTask != null) {
+      runtimeStatus = "blocked"; reason = "dnd_restoration_alarm_unavailable"
+      return
+    }
+    val alarmAvailable = armed || armEndAlarm(at, own.id)
+    endAlarmRetryAtMs = if (alarmAvailable) 0 else now + END_ALARM_RETRY_MS
+    if (!alarmAvailable) {
+      runtimeStatus = "blocked"; reason = "dnd_restoration_alarm_unavailable"
+    }
     endTask?.let(handler::removeCallbacks); endTask = null
-    scheduledEndAtMs = at; scheduledEndToken = own.id
-    platform.schedule(FocusPlatform.END, at, own.id)
     val task = Runnable { FocusReceiverExecutor.executor.execute { synchronized(LOCK) {
       endTask = null
       if (state.owned?.id == own.id) { evaluateLocked(); publish() }
     } } }
     endTask = task
-    handler.postDelayed(task, (at - now).coerceAtLeast(1_000L))
+    val wakeAt = if (alarmAvailable) at else minOf(at, endAlarmRetryAtMs)
+    handler.postDelayed(task, (wakeAt - now).coerceAtLeast(1_000L))
   }
+
+  private fun armEndAlarm(at: Long, token: String): Boolean =
+    restorationAlarm.arm(at, token) { end, session -> platform.schedule(FocusPlatform.END, end, session) }
 
   private fun cancelFutureEvaluation() { platform.cancel(FocusPlatform.EVALUATE) }
 
@@ -708,8 +830,12 @@ class FocusRuntime private constructor(private val context: Context) {
     runCatching { history.recordDnd(enabled, result.copy(reason = if (result.applied) code else result.reason), System.currentTimeMillis()) }
   }
 
-  private fun statusMap(): Map<String, Any?> = mapOf(
+  private fun statusMap(observedContext: ContextSnapshot? = latestContext): Map<String, Any?> = mapOf(
     "enabled" to state.enabled, "status" to runtimeStatus, "reason" to reason,
+    "dndFilter" to controller.currentFilter(),
+    "warningNeedsRepair" to (state.enabled && !platform.warningAvailable()),
+    "placeConfigured" to (state.place != null),
+    "contextEvidence" to observedContext?.evidence?.toMap(),
     "source" to (pending?.prediction?.source ?: latestPrediction?.source ?: if (state.model.feedbackCount > 0)
       "personalized_local_gbdt" else if (state.model.priorCount > 0) "timetable_prior_local_gbdt" else "untrained"),
     "capturedAtMs" to capturedAtMs, "pending" to (pending ?: posting)?.toMap(),
@@ -733,7 +859,7 @@ class FocusRuntime private constructor(private val context: Context) {
       "Process death, reboot and clock changes discard pending countdowns; force-stop prevents alarms until the app is reopened.",
       "On older global-DND Android APIs, an observation gap after process death relinquishes ownership without changing Android DND; manage that state in Android settings.",
       "Manual DND is never ended by timetable automation. Pre-existing DND and unrelated snapshots are preserved.",
-      "Calendar and foreground signals are permission-dependent; no microphone or camera is used.",
+      "Calendar, activity, campus and foreground signals are permission-dependent. Missing or stale signals are treated as unknown.",
       "Timetable, derived samples and model stay encrypted in private no-backup storage on this phone."
     ) + DndPlatform.limitationsForMode(DndPlatform.modeFor(Build.VERSION.SDK_INT, context.applicationInfo.targetSdkVersion)) +
       (if (implicitZenMode()) listOf("Ownership is recorded by this runtime and snapshot identity, not Android's global filter. User changes to other zen rules remain untouched.") else emptyList()) +
@@ -743,8 +869,10 @@ class FocusRuntime private constructor(private val context: Context) {
       (if (store.readFailed) listOf("Unreadable ownership cannot be safely restored. Manage existing Do Not Disturb in Android settings.") else emptyList()))
   ) + FocusStatusMetrics.from(pending?.prediction ?: latestPrediction)
 
-  private fun publish() { runCatching { AttuneEventHub.publish("onNativeStatusChanged",
-    mapOf("focusChanged" to true, "focus" to statusMap(), "focusStatus" to statusMap())) } }
+  private fun publish() { runCatching {
+    val status = statusMap()
+    AttuneEventHub.publish("onNativeStatusChanged", mapOf("focusChanged" to true, "focus" to status, "focusStatus" to status))
+  } }
 
   companion object {
     private val LOCK = Any()
@@ -752,6 +880,8 @@ class FocusRuntime private constructor(private val context: Context) {
     private const val DAY_MS = 24L * 60 * 60 * 1000
     private const val SKIP_COOLDOWN_MS = 60 * 60_000L
     private const val RESTORE_RETRY_MS = 15 * 60_000L
+    private const val END_ALARM_RETRY_MS = 60_000L
+    private const val CALENDAR_RECHECK_MS = 30 * 60_000L
     fun get(context: Context): FocusRuntime = instance ?: synchronized(LOCK) {
       instance ?: FocusRuntime(context.applicationContext).also { instance = it }
     }

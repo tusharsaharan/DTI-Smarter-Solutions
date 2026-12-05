@@ -3,6 +3,7 @@ package app.attune.attunenative.focus
 import app.attune.attunenative.context.ContextSnapshot
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -40,6 +41,32 @@ class FocusEngineTest {
     assertNull(FocusTimetable.nextBoundary(null, now, false, "UTC"))
   }
 
+  @Test fun importedAlternateWeeksSkipEmptyWeeksAndHonorExclusions() {
+    val entries = TimetableParser.parseIcs("""
+      BEGIN:VCALENDAR
+      VERSION:2.0
+      BEGIN:VEVENT
+      UID:alternate-class
+      DTSTART:20261102T090000Z
+      DTEND:20261102T100000Z
+      RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=3
+      EXDATE:20261116T090000Z
+      SUMMARY:Lecture
+      END:VEVENT
+      END:VCALENDAR
+    """.trimIndent(), ZoneOffset.UTC).entries
+    val reviewed = FocusSchedule.create(entries, "2026-11-01", "2026-12-10", "UTC", "r")
+    val firstEnd = Instant.parse("2026-11-02T10:00:00Z").toEpochMilli()
+    val lastStart = Instant.parse("2026-11-30T09:00:00Z").toEpochMilli()
+    val lastEnd = Instant.parse("2026-11-30T10:00:00Z").toEpochMilli()
+    val expiry = Instant.parse("2026-12-11T00:00:00Z").toEpochMilli()
+
+    assertEquals(lastStart, FocusTimetable.nextBoundary(reviewed, firstEnd, false, "UTC"))
+    assertEquals(lastEnd, FocusTimetable.nextBoundary(reviewed, lastStart, false, "UTC"))
+    assertEquals(expiry, FocusTimetable.nextBoundary(reviewed, lastEnd, false, "UTC"))
+    assertNull(FocusTimetable.nextBoundary(reviewed, expiry, false, "UTC"))
+  }
+
   @Test fun futureValidityDoesNotGenerateFutureTrainingLabels() {
     assertTrue(FocusLearning.priors(schedule("2026-11-03"), now).isEmpty())
     val rows = FocusLearning.priors(schedule(), now)
@@ -65,7 +92,7 @@ class FocusEngineTest {
     val invalid = good.copy(id = "invalid", features = FocusFeatures(listOf(Double.NaN)))
     assertEquals(listOf(good), FocusLearning.usable(listOf(stale, future, invalid, good, good), null, now))
     assertEquals(0L, FocusModel.train(listOf(stale, future, invalid), now).trainedAtMs)
-    val choices = (1..300).map { good.copy(id = "c$it", atMs = now - it) }
+    val choices = (1..300).map { good.copy(id = "c$it", decisionKey = "choice:$it", atMs = now - it * 180_000L) }
     val bounded = FocusLearning.usable(FocusLearning.priors(schedule(), now) + choices, schedule(), now)
     assertEquals(256, bounded.size)
     assertTrue(bounded.all { it.source == FocusLabelSource.USER_ON })
@@ -136,24 +163,29 @@ class FocusEngineTest {
     assertEquals(0.0, model.probability(FocusFeatures(emptyList())), 0.0)
   }
 
-  @Test fun calendarPredictionUsesStable15MinuteOccurrenceAcrossWarningAndDeadline() {
-    val busy = ContextSnapshot(now, calendarBusy = true, calendarAccessGranted = true)
+  @Test fun calendarPredictionUsesActualEventEndAcrossWarningAndDeadline() {
+    val end = Instant.parse("2026-11-02T09:47:00Z").toEpochMilli()
+    val busy = calendar(now, end)
     val x = FocusFeatures.at(now, "UTC", false, busy)
     val model = FocusModel.train((1..4).map { FocusSample("on$it", now - it, x, true, FocusLabelSource.USER_ON) }, now)
     val first = FocusPredictor.predict(null, model, now, "UTC", busy)!!
     val later = FocusPredictor.predict(null, model, now + 60_000, "UTC", busy.copy(capturedAtMs = now + 60_000))!!
     assertEquals("personalized_calendar_local_gbdt", first.source)
-    assertEquals(Instant.parse("2026-11-02T09:15:00Z").toEpochMilli(), first.endAtMs)
+    assertEquals(end, first.endAtMs)
     assertEquals(first.endAtMs, later.endAtMs)
     assertEquals(first.occurrenceKey, later.occurrenceKey)
     assertTrue(FocusCountdownSafety.canArm(first, now))
     assertEquals(FocusDeadline.APPLY, FocusCountdownSafety.check(FocusPending("p", now, 10_000, first, "r"),
       "p", now + 60_000, 70_000, true, true, true, "r", later))
+    val rescheduled = FocusPredictor.predict(null, model, now + 60_000, "UTC", calendar(now + 60_000, end + 60_000))
+    assertEquals(FocusDeadline.DROP, FocusCountdownSafety.check(FocusPending("p", now, 10_000, first, "r"),
+      "p", now + 60_000, 70_000, true, true, true, "r", rescheduled))
+    assertNull(FocusPredictor.calendarOccurrence(busy.copy(calendarAvailability = null), now))
   }
 
-  @Test fun warningNearCalendarBinEndDoesNotResetTtlOrArmWithoutFullCountdown() {
+  @Test fun warningNearCalendarEventEndDoesNotResetTtlOrArmWithoutFullCountdown() {
     val at = Instant.parse("2026-11-02T09:13:30Z").toEpochMilli()
-    val busy = ContextSnapshot(at, calendarBusy = true, calendarAccessGranted = true)
+    val busy = calendar(at, Instant.parse("2026-11-02T09:15:00Z").toEpochMilli())
     val x = FocusFeatures.at(at, "UTC", false, busy)
     val model = FocusModel.train((1..4).map { FocusSample("on$it", at - it, x, true, FocusLabelSource.USER_ON) }, at)
     val first = FocusPredictor.predict(null, model, at, "UTC", busy)!!
@@ -162,6 +194,30 @@ class FocusEngineTest {
     assertFalse(FocusCountdownSafety.canArm(later, at + 60_000))
     assertEquals(FocusDeadline.APPLY, FocusCountdownSafety.check(FocusPending("p", at, 10_000, first, "r"),
       "p", at + 60_000, 70_000, true, true, true, "r", later))
+  }
+
+  private fun calendar(at: Long, end: Long) = ContextSnapshot(at, calendarBusy = true, calendarAccessGranted = true,
+    calendarAvailability = app.attune.attunenative.context.CalendarAvailability(at, at - 60_000L, end, end, end))
+
+  @Test fun repeatedChoicesAndRetriesCountOnceAndKeepMostRecentChoice() {
+    val x = FocusFeatures.at(now, "UTC", true, context())
+    val start = FocusSample("on", now - 10 * 60_000L, x, true, FocusLabelSource.USER_ON, decisionKey = "occurrence")
+    val skipped = start.copy(id = "skip", atMs = now, focused = false, source = FocusLabelSource.USER_SKIP)
+    assertEquals(listOf(skipped), FocusLearning.usable(listOf(start, skipped), null, now))
+
+    val legacy = start.copy(id = "legacy", decisionKey = null, atMs = now - 86_400_000L)
+    val retry = legacy.copy(id = "retry", atMs = legacy.atMs - 60_000L)
+    val rows = FocusLearning.usable(listOf(start, skipped, legacy, retry), null, now)
+    assertEquals(listOf(skipped, legacy), rows)
+    assertEquals(1, FocusModel.train(rows, now).positiveFeedbackCount)
+  }
+
+  @Test fun olderLearningRowsUpgradeWithUnknownActivityAndPlace() {
+    val old = FocusFeatures(FocusFeatures.at(now, "UTC", true, context()).values.take(14))
+    val upgraded = old.upgrade()
+    assertTrue(upgraded.valid())
+    assertEquals(old.values, upgraded.values.take(14))
+    assertEquals(listOf(0.0, 0.0, 0.0, 0.0), upgraded.values.drop(14))
   }
 
   @Test fun onlyPositiveFeedbackCannotFabricateAnAllDayFocusRoutine() {

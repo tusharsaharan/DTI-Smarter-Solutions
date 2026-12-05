@@ -225,6 +225,8 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   saveFocusTimetable(entries: Array<Record<string, unknown>>, validFrom: string, validUntil: string): Promise<Record<string, unknown>>;
   skipFocusPrediction(id: string): Promise<boolean>;
   clearFocusLearning(): Promise<boolean>;
+  saveFocusPlace(): Promise<Record<string, unknown>>;
+  clearFocusPlace(): Promise<Record<string, unknown>>;
   startService(service: string): Promise<boolean>;
   stopService(service: string): Promise<boolean>;
 }

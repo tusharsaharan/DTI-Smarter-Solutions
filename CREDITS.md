@@ -10,6 +10,8 @@ license boundary before any model or fork is bundled.
 | Android `InputMethodService` | Real Attune system keyboard | Native platform API; keyboard model is product code |
 | Android `UsageStatsManager` | Usage-only screen-time baseline | Native platform API |
 | Android Storage Access Framework / `PdfRenderer` / `AlarmManager` | Local timetable selection, PDF-page rendering and background Focus wake-ups | Native platform APIs |
+| Google Play services Activity Recognition Transition API | Low-power activity enter/exit signals for Smart Focus | Pinned `com.google.android.gms:play-services-location:21.4.0`; proprietary Google Play services SDK |
+| Android `LocationManager` | User-initiated campus setup and cached location evidence | Native platform API |
 | ML Kit Text Recognition (Latin, bundled) | On-device timetable image/PDF OCR | Pinned `com.google.mlkit:text-recognition:16.0.1`; proprietary Google API/ML Kit terms, not an Apache-licensed model |
 | Android core-library desugaring | `java.time` dates/time zones on Android API 24/25 | Pinned `com.android.tools:desugar_jdk_libs:2.0.3`; Google open-source Java API backport |
 | Sentence Transformers DistilUSE multilingual v2 | Offline notification sentence semantics | Apache-2.0; immutable revision `bfe45d0732ca50787611c0fe107ba278c7f3f889`, ARM64 int8 ONNX encoder with published mean-pooling/Dense/tanh and L2 normalization |

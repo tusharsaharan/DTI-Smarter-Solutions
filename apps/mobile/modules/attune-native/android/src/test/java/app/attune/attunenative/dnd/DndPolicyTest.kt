@@ -159,6 +159,110 @@ class DndPolicyTest {
     assertEquals(1, store.clearCount)
   }
 
+  @Test fun rejectedPolicyReadbackBlocksFilterWriteAndRetainsSnapshot() {
+    val backend = FakeBackend(ignorePolicyWrites = true)
+    val store = FakeStore()
+    val result = DndPolicyCoordinator(backend, store).apply(ownedRequest())
+    assertFalse(result.applied)
+    assertFalse(result.policyVerified)
+    assertFalse(result.filterWriteAttempted)
+    assertEquals("policy_apply_unverified", result.reason)
+    assertEquals(listOf("policy"), backend.writes)
+    assertTrue(result.recoveryRequired)
+    assertEquals(owner, store.snapshot?.ownerId)
+  }
+
+  @Test fun rejectedFilterReadbackDoesNotClaimAppliedOrReleaseRecovery() {
+    val backend = FakeBackend(ignoreFilterWrites = true)
+    val store = FakeStore()
+    val result = DndPolicyCoordinator(backend, store).apply(ownedRequest())
+    assertFalse(result.applied)
+    assertFalse(result.filterVerified)
+    assertTrue(result.policyVerified)
+    assertEquals("policy_apply_unverified", result.reason)
+    assertTrue(result.recoveryRequired)
+    assertEquals(owner, store.snapshot?.ownerId)
+  }
+
+  @Test fun restoreRetainsSnapshotIfAndroidDoesNotReleaseTheOwnedFilter() {
+    val backend = FakeBackend()
+    val store = FakeStore()
+    val coordinator = DndPolicyCoordinator(backend, store)
+    assertTrue(coordinator.apply(ownedRequest()).applied)
+    backend.ignoreFilterWrites = true
+    val result = coordinator.apply(ownedRequest(false, NotificationManager.INTERRUPTION_FILTER_PRIORITY))
+    assertFalse(result.applied)
+    assertFalse(result.restored)
+    assertFalse(result.filterVerified)
+    assertTrue(result.policyVerified)
+    assertEquals("policy_restore_unverified", result.reason)
+    assertTrue(result.recoveryRequired)
+    assertEquals(owner, store.snapshot?.ownerId)
+  }
+
+  @Test fun implicitRuleRestoresEvenWhenAnotherRuleKeepsGlobalDndOn() {
+    val backend = FakeBackend(implicit = true)
+    val store = FakeStore()
+    val coordinator = DndPolicyCoordinator(backend, store)
+    backend.afterFilterWrite = {
+      backend.state = backend.state.copy(interruptionFilter = NotificationManager.INTERRUPTION_FILTER_ALARMS)
+    }
+    val applied = coordinator.apply(ownedRequest())
+    assertTrue(applied.applied)
+    assertTrue(applied.filterVerified)
+    assertEquals(NotificationManager.INTERRUPTION_FILTER_ALARMS, applied.currentFilter)
+    assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, backend.ownedFilter)
+    val restored = coordinator.apply(ownedRequest(false, NotificationManager.INTERRUPTION_FILTER_ALARMS))
+    assertTrue(restored.restored)
+    assertTrue(restored.filterVerified)
+    assertEquals(NotificationManager.INTERRUPTION_FILTER_ALARMS, restored.currentFilter)
+    assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, backend.ownedFilter)
+    assertNull(store.snapshot)
+  }
+
+  @Test fun aggregateDndDoesNotVerifyAnImplicitRuleThatNeverActivated() {
+    val backend = FakeBackend(implicit = true, ignoreFilterWrites = true)
+    backend.afterFilterWrite = {
+      backend.state = backend.state.copy(interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+    }
+    val result = DndPolicyCoordinator(backend, FakeStore()).apply(ownedRequest())
+    assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, result.currentFilter)
+    assertFalse(result.applied)
+    assertFalse(result.filterVerified)
+    assertTrue(result.recoveryRequired)
+  }
+
+  @Test fun implicitRuleChangedDuringPreparationIsPreserved() {
+    val backend = FakeBackend(implicit = true)
+    backend.afterPolicyWrite = { backend.ownedFilter = NotificationManager.INTERRUPTION_FILTER_NONE }
+    val result = DndPolicyCoordinator(backend, FakeStore()).apply(ownedRequest())
+    assertEquals("policy_own_rule_changed", result.reason)
+    assertFalse(result.filterWriteAttempted)
+    assertEquals(NotificationManager.INTERRUPTION_FILTER_NONE, backend.ownedFilter)
+  }
+
+  @Test fun implicitRuleAlreadyActiveWithAllInterruptionsIsStillUserOwned() {
+    val backend = FakeBackend(implicit = true)
+    backend.ownedRuleActive = true
+    val store = FakeStore()
+    val result = DndPolicyCoordinator(backend, store).apply(ownedRequest())
+    assertEquals("policy_own_rule_already_active", result.reason)
+    assertTrue(backend.writes.isEmpty())
+    assertNull(store.snapshot)
+  }
+
+  @Test fun snapshotCleanupRequiresExactPersistedIdentityAndPolicy() {
+    val original = defaultFakeSnapshot().copy(ownerId = owner)
+    val store = FakeStore(original)
+    val coordinator = DndPolicyCoordinator(FakeBackend(), store)
+    assertEquals(original, coordinator.readPolicySnapshot())
+    assertFalse(coordinator.clearPolicySnapshot(original.copy(ownerId = otherOwner)))
+    assertFalse(coordinator.clearPolicySnapshot(original.copy(policy = original.policy.copy(priorityCategories = 1))))
+    assertEquals(0, store.clearCount)
+    assertTrue(coordinator.clearPolicySnapshot(original))
+    assertNull(coordinator.readPolicySnapshot())
+  }
+
   @Test fun ownedRequestsNeverReuseOrClearLegacyOrAnotherUuid() {
     for (snapshotOwner in listOf(null, otherOwner)) for (enabled in listOf(true, false)) {
       val original = defaultFakeSnapshot().copy(ownerId = snapshotOwner)
@@ -572,10 +676,16 @@ class DndPolicyTest {
     var failNextFilterWrite: Boolean = false,
     var afterPolicyWrite: (() -> Unit)? = null,
     var beforeFilterWrite: ((Int) -> Unit)? = null,
-    var afterFilterWrite: (() -> Unit)? = null
+    var afterFilterWrite: (() -> Unit)? = null,
+    private val implicit: Boolean = false,
+    var ignoreFilterWrites: Boolean = false,
+    private val ignorePolicyWrites: Boolean = false
   ) : DndPolicyBackend {
-    override val automaticZenRuleMode: String = DndPlatform.GLOBAL_INTERRUPTION_FILTER
+    override val automaticZenRuleMode: String = if (implicit) DndPlatform.PLATFORM_MANAGED_AUTOMATIC_ZEN_RULE
+      else DndPlatform.GLOBAL_INTERRUPTION_FILTER
     var state: DndPolicySnapshot = initial
+    var ownedFilter: Int? = NotificationManager.INTERRUPTION_FILTER_ALL
+    var ownedRuleActive: Boolean? = null
     val writes = mutableListOf<String>()
     val filterWrites = mutableListOf<Int>()
 
@@ -583,7 +693,7 @@ class DndPolicyTest {
     override fun readCurrentState(): DndPolicySnapshot = state
     override fun writePolicy(policy: DndNotificationPolicy) {
       writes += "policy"
-      state = state.copy(policy = policy)
+      if (!ignorePolicyWrites) state = state.copy(policy = policy)
       afterPolicyWrite?.invoke()
     }
     override fun writeInterruptionFilter(filter: Int) {
@@ -594,9 +704,14 @@ class DndPolicyTest {
         failNextFilterWrite = false
         throw IllegalStateException("simulated filter write failure")
       }
-      state = state.copy(interruptionFilter = filter)
+      if (!ignoreFilterWrites) {
+        if (implicit) ownedFilter = filter else state = state.copy(interruptionFilter = filter)
+      }
       afterFilterWrite?.invoke()
     }
     override fun currentFilter(): Int = state.interruptionFilter
+    override fun readOwnedRule(): DndRuleObservation? = if (implicit) {
+      ownedFilter?.let { DndRuleObservation(it, ownedRuleActive ?: (it != NotificationManager.INTERRUPTION_FILTER_ALL)) }
+    } else super.readOwnedRule()
   }
 }

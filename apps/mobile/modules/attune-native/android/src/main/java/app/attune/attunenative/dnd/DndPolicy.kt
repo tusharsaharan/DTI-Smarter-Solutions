@@ -3,8 +3,10 @@ package app.attune.attunenative.dnd
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.service.notification.Condition
 
 data class DndRequest(
   val enabled: Boolean,
@@ -48,7 +50,9 @@ data class DndResult(
   val filterWriteAttempted: Boolean = false,
   val rollbackSucceeded: Boolean = false,
   /** Partial/uncertain writes or an uncleared new snapshot require guarded reconciliation. */
-  val recoveryRequired: Boolean = false
+  val recoveryRequired: Boolean = false,
+  val filterVerified: Boolean = false,
+  val policyVerified: Boolean = false
 ) {
   fun toMap(): Map<String, Any?> = mapOf(
     "applied" to applied,
@@ -63,6 +67,8 @@ data class DndResult(
     "filterWriteAttempted" to filterWriteAttempted,
     "rollbackSucceeded" to rollbackSucceeded,
     "recoveryRequired" to recoveryRequired,
+    "filterVerified" to filterVerified,
+    "policyVerified" to policyVerified,
     "automaticZenRuleMode" to automaticZenRuleMode,
     "limitations" to limitations,
     "status" to mapOf(
@@ -94,6 +100,8 @@ interface DndPolicySnapshotStore {
   fun clear(): Boolean
 }
 
+data class DndRuleObservation(val filter: Int, val active: Boolean)
+
 /** The write boundary is injectable so denied access and partial-write behavior are testable. */
 interface DndPolicyBackend {
   val automaticZenRuleMode: String
@@ -103,6 +111,9 @@ interface DndPolicyBackend {
   fun writePolicy(policy: DndNotificationPolicy)
   fun writeInterruptionFilter(filter: Int)
   fun currentFilter(): Int?
+  fun readOwnedRule(): DndRuleObservation? = currentFilter()?.let {
+    DndRuleObservation(it, it != NotificationManager.INTERRUPTION_FILTER_ALL)
+  }
 }
 
 /**
@@ -114,6 +125,16 @@ class DndPolicyCoordinator(
   private val store: DndPolicySnapshotStore,
   private val nowMs: () -> Long = { System.currentTimeMillis() }
 ) {
+  private val implicitRule get() = backend.automaticZenRuleMode == DndPlatform.PLATFORM_MANAGED_AUTOMATIC_ZEN_RULE
+
+  internal fun readPolicySnapshot(): DndPolicySnapshot? = synchronized(LOCK) { store.load() }
+
+  internal fun clearPolicySnapshot(expected: DndPolicySnapshot): Boolean = synchronized(LOCK) {
+    !expected.ownerId.isNullOrBlank() && runCatching {
+      store.load() == expected && store.clear()
+    }.getOrDefault(false)
+  }
+
   fun apply(request: DndRequest, canWrite: () -> Boolean = { true }): DndResult = synchronized(LOCK) {
     if (!safeAccess()) return@synchronized failure("policy_access_required")
     if (request.ownerId != null && request.ownerId.isBlank()) return@synchronized failure("policy_owner_id_invalid")
@@ -144,7 +165,15 @@ class DndPolicyCoordinator(
       return failure("policy_filter_changed")
     }
     val captured = existing == null
-    val snapshot = existing ?: beforePreparation.copy(capturedAtMs = nowMs(), ownerId = request.ownerId)
+    val beforeOwned = if (implicitRule) safeOwnedRule() ?: return failure("policy_own_rule_unavailable") else null
+    if (beforeOwned?.active == true) {
+      if (captured) return failure("policy_own_rule_already_active")
+      if (beforeOwned.filter != NotificationManager.INTERRUPTION_FILTER_PRIORITY) return failure("policy_own_rule_changed")
+    }
+    val snapshot = existing ?: beforePreparation.copy(
+      interruptionFilter = beforeOwned?.filter ?: beforePreparation.interruptionFilter,
+      capturedAtMs = nowMs(), ownerId = request.ownerId
+    )
     if (captured && !runCatching { store.save(snapshot) }.getOrDefault(false)) {
       // SharedPreferences can update its in-memory map even when commit reports failure.
       clearMatched(request, snapshot)
@@ -158,7 +187,7 @@ class DndPolicyCoordinator(
     if (captured && beforeWrite.policy != snapshot.policy) {
       return abort(request, snapshot, captured, "policy_state_changed")
     }
-    boundaryFailure(request, snapshot, request.expectedFilter, canWrite)?.let {
+    boundaryFailure(request, snapshot, request.expectedFilter, beforeOwned, canWrite)?.let {
       return abort(request, snapshot, captured, it)
     }
     val desiredPolicy = FocusPolicyMapper.forRequest(beforeWrite.policy, request)
@@ -167,21 +196,32 @@ class DndPolicyCoordinator(
     return try {
       policyAttempted = true
       backend.writePolicy(desiredPolicy)
-      boundaryFailure(request, snapshot, request.expectedFilter, canWrite)?.let {
+      if (!policyMatches(desiredPolicy)) {
+        return failure("policy_apply_unverified", snapshotCaptured = captured, policyWriteAttempted = true,
+          recoveryRequired = true)
+      }
+      boundaryFailure(request, snapshot, request.expectedFilter, beforeOwned, canWrite)?.let {
         // Do not roll back through a cancelled/expired guard or an external filter change.
         return abort(request, snapshot, captured, it, policyAttempted = true)
       }
       filterAttempted = true
       backend.writeInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+      val filterVerified = filterMatches(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+      val policyVerified = policyMatches(desiredPolicy)
+      if (!filterVerified || !policyVerified) {
+        return failure("policy_apply_unverified", snapshotCaptured = captured, policyWriteAttempted = true,
+          filterWriteAttempted = true, recoveryRequired = true, filterVerified = filterVerified,
+          policyVerified = policyVerified)
+      }
       result(
         applied = true, hasAccess = safeAccess(), currentFilter = safeCurrentFilter(),
-        reason = if (backend.automaticZenRuleMode == DndPlatform.PLATFORM_MANAGED_AUTOMATIC_ZEN_RULE)
+        reason = if (implicitRule)
           "applied_platform_managed_automatic_zen_rule" else "applied",
         snapshotCaptured = captured, snapshotPresent = safeLoad() != null,
-        policyWriteAttempted = true, filterWriteAttempted = true
+        policyWriteAttempted = true, filterWriteAttempted = true, filterVerified = true, policyVerified = true
       )
     } catch (_: Throwable) {
-      val rollback = rollbackUpdate(request, snapshot, beforeWrite, desiredPolicy, canWrite)
+      val rollback = rollbackUpdate(request, snapshot, beforeWrite, beforeOwned, desiredPolicy, canWrite)
       if (captured && rollback.succeeded) clearMatched(request, snapshot)
       failure("policy_write_rejected", snapshotCaptured = captured,
         policyWriteAttempted = policyAttempted, filterWriteAttempted = filterAttempted,
@@ -192,28 +232,41 @@ class DndPolicyCoordinator(
 
   private fun disable(request: DndRequest, snapshot: DndPolicySnapshot?, canWrite: () -> Boolean): DndResult {
     snapshot ?: return failure("not_active_no_snapshot")
-    boundaryFailure(request, snapshot, request.expectedFilter, canWrite)?.let { return failure(it) }
+    val beforeOwned = if (implicitRule) safeOwnedRule() ?: return failure("policy_own_rule_unavailable") else null
+    if (beforeOwned?.active == true && beforeOwned.filter != NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
+      return failure("policy_own_rule_changed")
+    }
+    // Implicit mode never reactivates DND while restoring, including snapshots from older builds.
+    val restoreFilter = if (implicitRule) NotificationManager.INTERRUPTION_FILTER_ALL else snapshot.interruptionFilter
+    boundaryFailure(request, snapshot, request.expectedFilter, beforeOwned, canWrite)?.let { return failure(it) }
     var policyAttempted = false
     var filterAttempted = false
     return try {
       policyAttempted = true
       backend.writePolicy(snapshot.policy)
-      boundaryFailure(request, snapshot, request.expectedFilter, canWrite)?.let {
+      boundaryFailure(request, snapshot, request.expectedFilter, beforeOwned, canWrite)?.let {
         return failure(it, policyWriteAttempted = true, recoveryRequired = true)
       }
       filterAttempted = true
-      backend.writeInterruptionFilter(snapshot.interruptionFilter)
+      backend.writeInterruptionFilter(restoreFilter)
+      val filterVerified = filterMatches(restoreFilter)
+      val policyVerified = policyMatches(snapshot.policy)
+      if (!filterVerified || !policyVerified) {
+        return failure("policy_restore_unverified", policyWriteAttempted = true, filterWriteAttempted = true,
+          recoveryRequired = true, filterVerified = filterVerified, policyVerified = policyVerified)
+      }
       val cleared = clearMatched(request, snapshot)
       result(
         applied = true, hasAccess = safeAccess(), currentFilter = safeCurrentFilter(),
         reason = when {
           !cleared -> "restored_snapshot_but_clear_failed"
-          backend.automaticZenRuleMode == DndPlatform.PLATFORM_MANAGED_AUTOMATIC_ZEN_RULE ->
+          implicitRule ->
             "restored_platform_managed_automatic_zen_rule"
           else -> "restored"
         },
         restored = true, snapshotPresent = safeLoad() != null,
-        policyWriteAttempted = true, filterWriteAttempted = true, recoveryRequired = !cleared
+        policyWriteAttempted = true, filterWriteAttempted = true, recoveryRequired = !cleared,
+        filterVerified = true, policyVerified = true
       )
     } catch (_: Throwable) {
       // A failed restoration is not authorization to re-enable DND. Retain exact recovery proof.
@@ -225,37 +278,47 @@ class DndPolicyCoordinator(
   private data class Rollback(val attempted: Boolean = false, val succeeded: Boolean = false)
 
   private fun rollbackUpdate(request: DndRequest, snapshot: DndPolicySnapshot,
-    beforeWrite: DndPolicySnapshot, desiredPolicy: DndNotificationPolicy,
+    beforeWrite: DndPolicySnapshot, beforeOwned: DndRuleObservation?, desiredPolicy: DndNotificationPolicy,
     canWrite: () -> Boolean): Rollback {
     val current = safeCurrentState() ?: return Rollback()
     // A throwing filter write may have partially succeeded, but a changed filter cannot be
     // attributed to us safely. Preserve it for guarded recovery rather than force a rollback.
     if (current.interruptionFilter != beforeWrite.interruptionFilter) return Rollback()
     if (current.policy != beforeWrite.policy && current.policy != desiredPolicy) return Rollback()
-    if (boundaryFailure(request, snapshot, current.interruptionFilter, canWrite) != null) return Rollback()
+    if (boundaryFailure(request, snapshot, current.interruptionFilter, beforeOwned, canWrite) != null) return Rollback()
     return try {
       backend.writePolicy(beforeWrite.policy)
-      if (boundaryFailure(request, snapshot, current.interruptionFilter, canWrite) != null) Rollback(attempted = true)
-      else {
-        backend.writeInterruptionFilter(beforeWrite.interruptionFilter)
-        Rollback(attempted = true, succeeded = true)
+      if (!policyMatches(beforeWrite.policy) ||
+        boundaryFailure(request, snapshot, current.interruptionFilter, beforeOwned, canWrite) != null) {
+        Rollback(attempted = true)
+      } else {
+        val rollbackFilter = beforeOwned?.filter ?: beforeWrite.interruptionFilter
+        backend.writeInterruptionFilter(rollbackFilter)
+        Rollback(attempted = true, succeeded = filterMatches(rollbackFilter) && policyMatches(beforeWrite.policy))
       }
     } catch (_: Throwable) { Rollback(attempted = true) }
   }
 
   /** Called after all blocking snapshot preparation, and again after our own policy write. */
   private fun boundaryFailure(request: DndRequest, snapshot: DndPolicySnapshot,
-    expectedFilter: Int?, canWrite: () -> Boolean): String? {
+    expectedFilter: Int?, expectedOwned: DndRuleObservation?, canWrite: () -> Boolean): String? {
     val current = runCatching { store.load() }.getOrElse { return "policy_snapshot_unavailable" }
     if (current != null && current.ownerId != request.ownerId) return "policy_snapshot_owner_mismatch"
     if (current != snapshot) return "policy_snapshot_changed"
     if (!safeAccess()) return "policy_access_required"
     if (expectedFilter != null && safeCurrentFilter() != expectedFilter) return "policy_filter_changed"
+    ownRuleFailure(expectedOwned)?.let { return it }
     if (!runCatching(canWrite).getOrDefault(false)) return "policy_write_guard_rejected"
     // The callback may itself block. Never use the filter value captured before it ran.
     if (!safeAccess()) return "policy_access_required"
     if (expectedFilter != null && safeCurrentFilter() != expectedFilter) return "policy_filter_changed"
-    return null
+    return ownRuleFailure(expectedOwned)
+  }
+
+  private fun ownRuleFailure(expected: DndRuleObservation?): String? {
+    if (expected == null) return null
+    val actual = safeOwnedRule() ?: return "policy_own_rule_unavailable"
+    return if (actual == expected) null else "policy_own_rule_changed"
   }
 
   private fun abort(request: DndRequest, snapshot: DndPolicySnapshot, captured: Boolean, reason: String,
@@ -278,15 +341,36 @@ class DndPolicyCoordinator(
 
   private fun safeCurrentFilter(): Int? = runCatching { backend.currentFilter() }.getOrNull()
 
+  private fun safeOwnedRule(): DndRuleObservation? = runCatching { backend.readOwnedRule() }.getOrNull()
+    ?.takeIf { it.filter in VALID_FILTERS }
+
+  private fun filterMatches(filter: Int): Boolean =
+    safeOwnedRule() == DndRuleObservation(filter, filter != NotificationManager.INTERRUPTION_FILTER_ALL)
+
+  private fun policyMatches(expected: DndNotificationPolicy): Boolean {
+    val actual = safeCurrentState()?.policy ?: return false
+    if (actual.priorityCategories != expected.priorityCategories ||
+      actual.suppressedVisualEffects != expected.suppressedVisualEffects) return false
+    val categories = expected.priorityCategories
+    // Android can normalize sender selectors when their category is disabled.
+    return (categories and NotificationManager.Policy.PRIORITY_CATEGORY_CALLS == 0 ||
+      actual.priorityCallSenders == expected.priorityCallSenders) &&
+      (categories and NotificationManager.Policy.PRIORITY_CATEGORY_MESSAGES == 0 ||
+        actual.priorityMessageSenders == expected.priorityMessageSenders) &&
+      (categories and NotificationManager.Policy.PRIORITY_CATEGORY_CONVERSATIONS == 0 ||
+        actual.priorityConversationSenders == expected.priorityConversationSenders)
+  }
+
   private fun failure(reason: String, snapshotCaptured: Boolean = false,
     policyWriteAttempted: Boolean = false, filterWriteAttempted: Boolean = false,
     rollbackAttempted: Boolean = false, rollbackSucceeded: Boolean = false,
-    recoveryRequired: Boolean = false): DndResult = result(
+    recoveryRequired: Boolean = false, filterVerified: Boolean = false,
+    policyVerified: Boolean = false): DndResult = result(
       applied = false, hasAccess = safeAccess(), currentFilter = safeCurrentFilter(), reason = reason,
       snapshotCaptured = snapshotCaptured, snapshotPresent = safeLoad() != null,
       policyWriteAttempted = policyWriteAttempted, filterWriteAttempted = filterWriteAttempted,
       rollbackAttempted = rollbackAttempted, rollbackSucceeded = rollbackSucceeded,
-      recoveryRequired = recoveryRequired
+      recoveryRequired = recoveryRequired, filterVerified = filterVerified, policyVerified = policyVerified
     )
 
   private fun result(
@@ -301,7 +385,9 @@ class DndPolicyCoordinator(
     policyWriteAttempted: Boolean = false,
     filterWriteAttempted: Boolean = false,
     rollbackSucceeded: Boolean = false,
-    recoveryRequired: Boolean = false
+    recoveryRequired: Boolean = false,
+    filterVerified: Boolean = false,
+    policyVerified: Boolean = false
   ): DndResult = DndResult(
     applied = applied,
     hasAccess = hasAccess,
@@ -316,7 +402,9 @@ class DndPolicyCoordinator(
     policyWriteAttempted = policyWriteAttempted,
     filterWriteAttempted = filterWriteAttempted,
     rollbackSucceeded = rollbackSucceeded,
-    recoveryRequired = recoveryRequired
+    recoveryRequired = recoveryRequired,
+    filterVerified = filterVerified,
+    policyVerified = policyVerified
   )
 
   companion object {
@@ -376,7 +464,7 @@ object DndPlatform {
   ) {
     listOf(
       "Android 15+ maps setNotificationPolicy and setInterruptionFilter to an app-owned AutomaticZenRule.",
-      "Attune does not claim ownership of or modify the user's other automatic rules."
+      "Attune reads back its rule separately from the combined Android DND state."
     )
   } else {
     emptyList()
@@ -385,7 +473,8 @@ object DndPlatform {
 
 private class AndroidDndPolicyBackend(
   private val manager: NotificationManager,
-  targetSdk: Int
+  targetSdk: Int,
+  private val packageName: String
 ) : DndPolicyBackend {
   override val automaticZenRuleMode: String = DndPlatform.modeFor(Build.VERSION.SDK_INT, targetSdk)
 
@@ -409,6 +498,32 @@ private class AndroidDndPolicyBackend(
   }
 
   override fun currentFilter(): Int = manager.currentInterruptionFilter
+
+  override fun readOwnedRule(): DndRuleObservation? {
+    if (automaticZenRuleMode != DndPlatform.PLATFORM_MANAGED_AUTOMATIC_ZEN_RULE) return super.readOwnedRule()
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM || !hasPolicyAccess()) return null
+    // AOSP Android 15/16 identifies this platform-created rule by its implicit condition
+    // URI. The public rules API returns only rules this package may manage.
+    val conditionId = Uri.Builder().scheme(Condition.SCHEME).authority("android")
+      .appendPath("implicit").appendPath(packageName).build()
+    val implicit = manager.automaticZenRules.entries.filter { it.value.conditionId == conditionId }
+    val inactive = DndRuleObservation(NotificationManager.INTERRUPTION_FILTER_ALL, false)
+    if (implicit.isEmpty()) return inactive
+    val (id, rule) = implicit.singleOrNull() ?: return null
+    if (!rule.isEnabled) return inactive
+    return when (manager.getAutomaticZenRuleState(id)) {
+      Condition.STATE_TRUE -> {
+        val filter = rule.interruptionFilter
+        // Android 15 can report a raw active condition even after the user snoozes the
+        // rule. An active filtering rule together with a global ALL is inconclusive.
+        if (filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN ||
+          (filter != NotificationManager.INTERRUPTION_FILTER_ALL && currentFilter() == NotificationManager.INTERRUPTION_FILTER_ALL)) null
+        else DndRuleObservation(filter, true)
+      }
+      Condition.STATE_FALSE -> inactive
+      else -> null
+    }
+  }
 }
 
 private fun NotificationManager.Policy.toDndPolicy(): DndNotificationPolicy = DndNotificationPolicy(
@@ -510,15 +625,29 @@ class AndroidDndPolicyController(private val context: Context) : DndPolicyContro
 
   override fun currentFilter(): Int? = runCatching { manager?.currentInterruptionFilter }.getOrNull()
 
+  /** Android's effective Attune rule on API 35+, or the global filter on older APIs. */
+  fun currentOwnedFilter(): Int? = runCatching { manager?.let { backend(it).readOwnedRule()?.filter } }.getOrNull()
+    ?.takeUnless { it == NotificationManager.INTERRUPTION_FILTER_UNKNOWN }
+
+  /** Throws when storage is unavailable. A successful read returning null means absent. */
+  fun readPolicySnapshot(): DndPolicySnapshot? =
+    coordinator(manager ?: error("notification_manager_unavailable")).readPolicySnapshot()
+
+  /** Clears exactly the supplied UUID-owned snapshot, through the same lock as writes. */
+  fun clearPolicySnapshot(expected: DndPolicySnapshot): Boolean =
+    manager?.let { coordinator(it).clearPolicySnapshot(expected) } ?: false
+
   override fun apply(request: DndRequest, canWrite: () -> Boolean): DndResult {
     val notificationManager = manager
       ?: return DndResult(false, false, null, "notification_manager_unavailable")
-    return DndPolicyCoordinator(
-      backend = AndroidDndPolicyBackend(
-        manager = notificationManager,
-        targetSdk = context.applicationInfo.targetSdkVersion
-      ),
-      store = SharedPreferencesDndPolicySnapshotStore(context)
-    ).apply(request, canWrite)
+    return coordinator(notificationManager).apply(request, canWrite)
   }
+
+  private fun backend(manager: NotificationManager) = AndroidDndPolicyBackend(
+    manager, context.applicationInfo.targetSdkVersion, context.packageName
+  )
+
+  private fun coordinator(manager: NotificationManager) = DndPolicyCoordinator(
+    backend(manager), SharedPreferencesDndPolicySnapshotStore(context)
+  )
 }

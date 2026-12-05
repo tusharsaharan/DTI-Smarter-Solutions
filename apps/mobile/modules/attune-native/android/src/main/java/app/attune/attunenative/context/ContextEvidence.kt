@@ -119,7 +119,9 @@ data class ContextObservations(
   val locationPermissionReadFailed: Boolean = false,
   val locationServicesEnabled: Boolean = false,
   val locationServicesReadFailed: Boolean = false,
-  val captureWarnings: List<String> = emptyList()
+  val captureWarnings: List<String> = emptyList(),
+  val activityEvidence: SignalEvidence? = null,
+  val placeEvidence: SignalEvidence? = null
 )
 
 /** Maps foreground package names to the same coarse categories Smart Focus already uses. */
@@ -155,10 +157,10 @@ object ContextEvidenceBuilder {
       charging = charging(observations, at),
       headphones = headphones(observations, at),
       networkIdentifier = networkIdentifier(observations, at),
-      // Activity recognition and any real place detection are not implemented. Never infer either
-      // from calendar, charging, foreground application, or granted permissions.
-      activity = SignalEvidence.notImplemented("unknown", "activity_classifier_not_implemented"),
-      placeDetection = SignalEvidence.notImplemented(null, "geofence_and_gps_not_implemented"),
+      activity = observations.activityEvidence
+        ?: SignalEvidence.notImplemented("unknown", "activity_classifier_not_implemented"),
+      placeDetection = observations.placeEvidence
+        ?: SignalEvidence.notImplemented(null, "geofence_and_gps_not_implemented"),
       locationPermission = locationPermission(observations, at),
       locationServices = locationServices(observations, at),
       captureWarnings = observations.captureWarnings

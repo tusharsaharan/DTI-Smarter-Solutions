@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import app.attune.attunenative.context.FocusPlaceAnchor
 import com.google.gson.Gson
 import java.io.File
 import java.nio.ByteBuffer
@@ -30,7 +31,8 @@ data class FocusOwnedSession(
   val receipts: List<FocusDndReceipt>? = emptyList(),
   val restoreAuthorization: FocusRestoreAuthorization? = null,
   val phase: String = "prepared",
-  val reason: String = "manual_choice"
+  val reason: String = "manual_choice",
+  val occurrenceKey: String? = null
 )
 
 /** A pending Off is an intent, not evidence that the restoration policy has been written. */
@@ -53,7 +55,8 @@ data class FocusState(
   val model: FocusModel = FocusModel(-4.0, emptyList(), 0, 0, 0, 0),
   val owned: FocusOwnedSession? = null,
   val suppressions: List<FocusSuppression> = emptyList(),
-  val cooldownUntilMs: Long = 0
+  val cooldownUntilMs: Long = 0,
+  val place: FocusPlaceAnchor? = null
 )
 
 /** Same Keystore AES-GCM foundation as keyboard learning, with atomic, no-backup storage. */
@@ -78,9 +81,11 @@ class FocusStore(context: Context) {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
       cipher.updateAAD(AAD)
-      val state = gson.fromJson(cipher.doFinal(ciphertext).toString(Charsets.UTF_8), FocusState::class.java)
+      val decoded = gson.fromJson(cipher.doFinal(ciphertext).toString(Charsets.UTF_8), FocusState::class.java)
+      val state = decoded.copy(samples = decoded.samples.map { it.copy(features = it.features.upgrade()) })
       require(state.version == 1 && state.samples.size <= FocusLearning.MAX_SAMPLES && state.suppressions.size <= 32)
       require(state.samples.all { it.features.valid() } && state.ruleRevision.length in 1..200)
+      state.place?.let { require(it.valid()) }
       java.time.ZoneId.of(state.timeZone)
       require(state.model.intercept.isFinite() && state.model.trees.size <= 24 && state.model.trees.all {
         it.feature in 0 until FocusFeatures.SIZE && it.threshold.isFinite() && it.left.isFinite() && it.right.isFinite()

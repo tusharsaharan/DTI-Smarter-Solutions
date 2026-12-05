@@ -1,3 +1,5 @@
+import { readContextEvidence, type NativeContextEvidence } from '../../modules/attune-native/contextEvidence';
+
 export interface TimetableEntry {
   id: string;
   dayOfWeek: number;
@@ -31,6 +33,10 @@ export interface FocusStatus {
   pending: FocusPending | null;
   activeUntilMs: number | null;
   ownsDnd: boolean;
+  dndFilter: number | null;
+  warningNeedsRepair: boolean;
+  placeConfigured: boolean;
+  contextEvidence: NativeContextEvidence | null;
   dndOrigin: 'automatic' | 'manual' | null;
   dndPhase: 'prepared' | 'active' | 'updating' | 'restoring' | null;
   policyUpdatePending: boolean;
@@ -74,6 +80,9 @@ const REASONS: Record<string, string> = {
   manual_dnd_off: 'You ended Attune DND.',
   focus_session_ended: 'Automatic Focus ended. Your previous DND policy was restored.',
   dnd_restore_pending: 'Android could not restore the previous policy yet. Check DND access; Attune will retry.',
+  dnd_restoration_alarm_unavailable: 'Android could not schedule the DND end. Automatic starts are blocked without a restoration alarm.',
+  focus_calendar_changed: 'The calendar changed. Attune ended its automatic DND session.',
+  policy_snapshot_unavailable: 'The saved Android DND policy could not be read. Attune kept its recovery record.',
   stale_or_changed_focus_deadline: 'The prediction changed or expired. Automatic DND was cancelled.',
   focus_state_persist_failed: 'Local Focus storage is unavailable. New automatic DND is blocked.',
   encrypted_store_unavailable: 'Encrypted Focus data could not be read. Automatic DND is blocked.',
@@ -95,6 +104,18 @@ const REASONS: Record<string, string> = {
   policy_snapshot_changed: 'DND ownership changed during this action. Check Android settings.',
   policy_write_rejected: 'Android could not finish changing DND. Check DND access and the current policy before retrying.',
   policy_restore_rejected: 'Android could not finish restoring DND. Check policy access; Attune will retry its owned restoration.',
+  policy_apply_unverified: 'Android did not confirm the new Focus rule. Attune will check its recovery state.',
+  policy_restore_unverified: 'Android did not confirm that Attune’s Focus rule ended. Attune will retry its owned restoration.',
+  policy_own_rule_unavailable: 'Android could not report the Attune DND rule. Check Do Not Disturb settings.',
+  policy_own_rule_already_active: 'Android already has an active Attune DND rule. Check Do Not Disturb settings.',
+  policy_own_rule_changed: 'The Attune DND rule changed in Android settings. Attune preserved that change.',
+  focus_place_saved: 'Campus saved on this phone.',
+  focus_place_removed: 'Saved campus removed.',
+  focus_place_changed: 'Campus changed before this request completed. Try again.',
+  focus_place_permission_required: 'Allow location access to save your campus.',
+  focus_place_location_disabled: 'Turn on Android location to save your campus.',
+  focus_place_fix_unavailable: 'Android could not find your current location. Try again while you are on campus.',
+  focus_place_fix_inaccurate: 'The location is too approximate to save your campus. Try again with precise location enabled.',
 };
 
 export const focusReason = (value: string): string => REASONS[value] ?? value.replaceAll('_', ' ');
@@ -145,6 +166,8 @@ export function mapFocusStatus(value: unknown): FocusStatus | null {
       confidence: confidence(rawPending.confidence), confirmed: rawPending.confirmed === true } : null,
     activeUntilMs: number(row.activeUntilMs), entries: mapTimetableEntries(row.entries),
     ownsDnd: row.ownsDnd === true, dndOrigin: row.dndOrigin === 'automatic' || row.dndOrigin === 'manual' ? row.dndOrigin : null,
+    dndFilter: number(row.dndFilter), warningNeedsRepair: row.warningNeedsRepair === true,
+    placeConfigured: row.placeConfigured === true, contextEvidence: readContextEvidence(row.contextEvidence),
     dndPhase: row.dndPhase === 'prepared' || row.dndPhase === 'active' || row.dndPhase === 'updating' || row.dndPhase === 'restoring' ? row.dndPhase : null,
     policyUpdatePending: row.policyUpdatePending === true,
     policyUpdateReason: text(row.policyUpdateReason) ? focusReason(text(row.policyUpdateReason)!) : null,
@@ -178,6 +201,29 @@ export function validIsoDate(value: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+export function weekdayOfIsoDate(value: string): number | null {
+  if (!validIsoDate(value)) return null;
+  return ((new Date(`${value}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+}
+
+export type TimetableDateMode = 'weekly' | 'single' | 'range';
+
+export function reviewTimetableDates(
+  mode: TimetableDateMode,
+  dayOfWeek: number,
+  start: string | null | undefined,
+  end: string | null | undefined,
+): Pick<TimetableEntry, 'dayOfWeek' | 'startDate' | 'endDate'> {
+  const startDate = start?.trim() || null;
+  const endDate = end?.trim() || null;
+  if (mode === 'single') {
+    const date = startDate ?? '';
+    return { dayOfWeek: weekdayOfIsoDate(date) ?? dayOfWeek, startDate: date, endDate: date };
+  }
+  // An empty dated draft must fail validation instead of silently becoming a weekly class.
+  return { dayOfWeek, startDate: mode === 'range' && !startDate && !endDate ? '' : startDate, endDate };
+}
+
 export function timetableValidation(entries: TimetableEntry[], from: string, until: string): string | null {
   if (!validIsoDate(from) || !validIsoDate(until)) return 'Enter the timetable start and expiry as YYYY-MM-DD.';
   const days = (Date.parse(`${until}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000;
@@ -185,16 +231,16 @@ export function timetableValidation(entries: TimetableEntry[], from: string, unt
   if (until < localIsoDate()) return 'This timetable has expired. Choose the current term dates.';
   if (!entries.length || entries.length > 200 || mapTimetableEntries(entries).length !== entries.length)
     return 'Review every class: choose a day, title and valid start/end time (up to 12 hours).';
-  if (entries.some((entry) => (entry.startDate && !validIsoDate(entry.startDate)) ||
-    (entry.endDate && !validIsoDate(entry.endDate)) ||
+  if (entries.some((entry) => (entry.startDate != null && !validIsoDate(entry.startDate)) ||
+    (entry.endDate != null && !validIsoDate(entry.endDate)) ||
     (entry.startDate && entry.endDate && entry.startDate > entry.endDate)))
-    return 'An imported class has invalid dates. Remove it or import a corrected calendar.';
+    return 'Enter valid class dates in YYYY-MM-DD order. For a dated range, keep at least one date.';
   if (entries.some((entry) => (entry.startDate && (entry.startDate < from || entry.startDate > until)) ||
     (entry.endDate && (entry.endDate < from || entry.endDate > until))))
     return 'Include every imported class date within the reviewed term dates.';
   if (entries.some((entry) => entry.startDate && entry.startDate === entry.endDate &&
-    ((new Date(`${entry.startDate}T12:00:00Z`).getUTCDay() + 6) % 7) + 1 !== entry.dayOfWeek))
-    return 'A calendar class day does not match its date. Choose the original weekday or remove that class.';
+    weekdayOfIsoDate(entry.startDate) !== entry.dayOfWeek))
+    return 'A calendar class day does not match its date. Check the weekday and dates.';
   return null;
 }
 
