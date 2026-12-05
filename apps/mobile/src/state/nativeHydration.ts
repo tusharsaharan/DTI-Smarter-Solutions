@@ -517,7 +517,14 @@ export function startNativeHydration(): () => void {
   }));
 
   const appStateListener = AppState.addEventListener('change', (next: AppStateStatus) => {
-    if (next === 'active') { restoreOnForeground = true; void refresh(); }
+    if (next === 'active') {
+      restoreOnForeground = true;
+      // Correct a Doze-delayed profile boundary as soon as the user returns; idempotent when unchanged.
+      if (typeof native.reconcileVolumeProfiles === 'function') {
+        void native.reconcileVolumeProfiles().catch(() => {});
+      }
+      void refresh();
+    }
   });
   void refresh();
 

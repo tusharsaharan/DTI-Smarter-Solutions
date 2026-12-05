@@ -16,6 +16,7 @@ import app.attune.attunenative.attention.GazeCalibrationRuntime
 import app.attune.attunenative.attention.UsageStatsAttentionClassifier
 import app.attune.attunenative.attention.AttentionMeasurementRecorder
 import app.attune.attunenative.attention.AttentionSensorRuntime
+import app.attune.attunenative.ambient.AmbientProfileRuntime
 import app.attune.attunenative.ambient.AmbientRuntime
 import app.attune.attunenative.ambient.AmbientUserSettings
 import app.attune.attunenative.ambient.AmbientUserSettingsStore
@@ -181,14 +182,26 @@ class AttuneNativeModule : Module() {
       AmbientUserSettingsStore(requireContext()).clear()
     }
 
-    // Configuration only: persists the profile list for the native resolver/scheduler.
-    // Never changes the ringer. Malformed payloads leave the stored list untouched.
+    // Persists the profile list, then reconciles the native scheduler. Malformed payloads leave
+    // the stored list untouched and do not reschedule.
     AsyncFunction("getVolumeProfiles") {
       VolumeProfileStore(requireContext()).read().map { it.toMap() }
     }
 
     AsyncFunction("syncVolumeProfiles") { raw: String ->
-      syncVolumeProfiles(raw, VolumeProfileStore(requireContext())).toMap()
+      val result = syncVolumeProfiles(raw, VolumeProfileStore(requireContext()))
+      if (result.ok) AmbientProfileRuntime.get(requireContext()).reconcile()
+      result.toMap()
+    }
+
+    // Read-only scheduling status: next boundary, last result and honest limitations.
+    AsyncFunction("getAmbientVolumeStatus") {
+      AmbientProfileRuntime.get(requireContext()).status()
+    }
+
+    // Explicit reconcile for app foreground/manual refresh; never writes when the window is unchanged.
+    AsyncFunction("reconcileVolumeProfiles") {
+      AmbientProfileRuntime.get(requireContext()).reconcile()
     }
 
     AsyncFunction("getHistory") { kind: String?, limit: Int? ->
@@ -481,6 +494,7 @@ class AttuneNativeModule : Module() {
         "lastDecision" to AmbientRuntime.lastDecision?.toMap(),
         "error" to AmbientRuntime.error
       ),
+      "ambientProfiles" to AmbientProfileRuntime.get(context).status(),
       "keyboardSelected" to isKeyboardSelected(context),
       "keyboardLearningAllowed" to KeyboardRuntime.learningAllowed,
       "keyboardLearnedTokenCount" to KeyboardRuntime.learnedTokenCount,

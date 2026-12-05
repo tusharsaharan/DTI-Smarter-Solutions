@@ -123,6 +123,23 @@ export type NativeVolumeProfile = {
 
 export type NativeVolumeProfileSync = { ok: boolean; count: number; error?: string | null };
 
+/** Read-only status of the native scheduled-profile scheduler. */
+export type NativeAmbientProfileStatus = {
+  armed: boolean;
+  enabledProfileCount: number;
+  activeProfileId: string | null;
+  nextBoundaryAtMs: number | null;
+  lastResult: string | null;
+  lastTargetVolume: number | null;
+  lastAppliedAtMs: number | null;
+  ownsRingVolume: boolean;
+  originalRingVolume: number | null;
+  timeZone: string;
+  source: string;
+  confidence: number | null;
+  limitations: string[];
+};
+
 export type GazeCalibrationStatus = {
   state: 'idle' | 'ready' | 'collecting' | 'finalizing' | 'review' | 'failed' | 'complete';
   step: string;
@@ -189,9 +206,12 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   getAmbientConfig(): Promise<Record<string, unknown>>;
   setAmbientConfig(minVolumeFraction: number, maxVolumeFraction: number, leaveHeadphonesAlone: boolean): Promise<boolean>;
   clearAmbientConfig(): Promise<boolean>;
-  /** Persists the canonical profile list for the native resolver/scheduler. Configuration only. */
+  /** Persists the canonical profile list and reconciles the native scheduler (ring stream only). */
   syncVolumeProfiles(raw: string): Promise<NativeVolumeProfileSync>;
   getVolumeProfiles(): Promise<NativeVolumeProfile[]>;
+  getAmbientVolumeStatus(): Promise<NativeAmbientProfileStatus>;
+  /** Re-resolves the active window and arms the next boundary; no-op when unchanged. */
+  reconcileVolumeProfiles(): Promise<NativeAmbientProfileStatus>;
   getHistory(kind?: string, limit?: number): Promise<Record<string, unknown>>;
   clearAmbientHistory(): Promise<boolean>;
   clearHistory(kind?: string): Promise<boolean>;

@@ -279,6 +279,77 @@ class VolumeProfilesTest {
     assertEquals("Valid", sanitized[0].name)
   }
 
+  @Test
+  fun nextBoundaryReturnsStartThenEndOfTheSameWindow() {
+    val profiles = listOf(profile(id = "work"))
+
+    assertEquals(1767621600000L, VolumeProfileResolver.nextBoundary(profiles, 1767618000000L, zone))
+    assertEquals(1767650400000L, VolumeProfileResolver.nextBoundary(profiles, 1767632400000L, zone))
+  }
+
+  @Test
+  fun nextBoundaryAtExactEndMovesToTheFollowingStart() {
+    assertEquals(
+      1767708000000L,
+      VolumeProfileResolver.nextBoundary(listOf(profile(id = "work")), 1767650400000L, zone)
+    )
+  }
+
+  @Test
+  fun nextBoundaryHandlesOvernightWindow() {
+    val profiles = listOf(
+      profile(id = "night", weekdays = listOf(5), startMinute = 22 * 60, endMinute = 2 * 60)
+    )
+
+    assertEquals(1768028400000L, VolumeProfileResolver.nextBoundary(profiles, 1768024800000L, zone))
+  }
+
+  @Test
+  fun nextBoundaryIsDstSafeAcrossSpringGapAndFallBack() {
+    val spring = listOf(
+      profile(id = "spring", weekdays = listOf(7), startMinute = 2 * 60, endMinute = 4 * 60)
+    )
+    assertEquals(1772953200000L, VolumeProfileResolver.nextBoundary(spring, 1772952000000L, zone))
+    assertEquals(1772956800000L, VolumeProfileResolver.nextBoundary(spring, 1772955000000L, zone))
+
+    val fall = listOf(
+      profile(id = "fall", weekdays = listOf(7), startMinute = 1 * 60, endMinute = 3 * 60)
+    )
+    assertEquals(1793520000000L, VolumeProfileResolver.nextBoundary(fall, 1793511000000L, zone))
+  }
+
+  @Test
+  fun nextBoundarySkipsWindowsThatCollapseInTheGap() {
+    val gap = listOf(
+      profile(id = "gap", weekdays = listOf(7), startMinute = 2 * 60 + 10, endMinute = 2 * 60 + 20)
+    )
+
+    // The 2026-03-08 window does not exist, so the next real boundary is the following Sunday.
+    assertEquals(1773555000000L, VolumeProfileResolver.nextBoundary(gap, 1772946000000L, zone))
+  }
+
+  @Test
+  fun nextBoundaryIgnoresDisabledProfilesAndEmptyLists() {
+    assertNull(VolumeProfileResolver.nextBoundary(emptyList(), 1767632400000L, zone))
+    assertNull(
+      VolumeProfileResolver.nextBoundary(
+        listOf(profile(id = "work", enabled = false)),
+        1767632400000L,
+        zone
+      )
+    )
+  }
+
+  @Test
+  fun nextBoundaryPicksEarliestUpcomingChangeAcrossProfiles() {
+    val profiles = listOf(
+      profile(id = "a", weekdays = listOf(1), startMinute = 9 * 60, endMinute = 12 * 60, priority = 1),
+      profile(id = "b", weekdays = listOf(1), startMinute = 13 * 60, endMinute = 17 * 60, priority = 1)
+    )
+
+    assertEquals(1767632400000L, VolumeProfileResolver.nextBoundary(profiles, 1767625200000L, zone))
+  }
+
   private class MemoryPersistence(var stored: List<VolumeProfile> = emptyList()) : VolumeProfilePersistence {
     var writes = 0
 

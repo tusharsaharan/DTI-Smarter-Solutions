@@ -78,6 +78,21 @@
       android:exported="false"
       android:foregroundServiceType="microphone" />
 
+    <!-- Scheduled ringer profiles use inexact alarms and recover after boot, clock and timezone changes. -->
+    <receiver
+      android:name="app.attune.attunenative.ambient.AmbientProfileAlarmReceiver"
+      android:exported="false" />
+    <receiver
+      android:name="app.attune.attunenative.ambient.AmbientProfileRescheduleReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.TIME_SET" />
+        <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+
     <service
       android:name="app.attune.attunenative.keyboard.AttuneInputMethodService"
       android:directBootAware="false"

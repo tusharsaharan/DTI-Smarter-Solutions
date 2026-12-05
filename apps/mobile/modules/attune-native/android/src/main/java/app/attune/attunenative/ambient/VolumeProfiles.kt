@@ -13,9 +13,10 @@ import java.time.ZoneId
 /**
  * Kotlin mirror of the JavaScript Ambient Volume profile model and resolver.
  *
- * This layer only stores and resolves the user's configuration so a later scheduler can read
- * the same canonical data on-device. It never changes the ringer, samples audio or schedules
- * work. Values and DST semantics must stay in parity with `src/state/volumeProfiles.ts`.
+ * This layer stores and resolves the user's configuration and computes the next window boundary.
+ * The actual ringer write and alarm scheduling live in `AmbientProfileRuntime`; nothing here
+ * samples audio or touches the AudioManager. Values and DST semantics must stay in parity with
+ * `src/state/volumeProfiles.ts`.
  */
 
 const val MAX_VOLUME_PROFILES = 32
@@ -280,6 +281,38 @@ object VolumeProfileResolver {
       val window = windowFor(profile, atMs, zone) ?: continue
       val candidate = ActiveVolumeProfile(profile, window.first, window.second)
       if (best == null || outranks(candidate, best)) best = candidate
+    }
+    return best
+  }
+
+  /**
+   * Next epoch millisecond strictly after [atMs] at which the active-profile set could change.
+   * Returns the earliest upcoming window start or end across every enabled, valid profile, or
+   * null when nothing is scheduled. Pure and DST-safe: it reuses [localMinuteInstant] and skips
+   * windows that collapse inside a spring-forward gap. Scans yesterday through the next eight
+   * local days so active overnight windows and the following week are both covered.
+   */
+  fun nextBoundary(
+    profiles: List<VolumeProfile>,
+    atMs: Long,
+    zone: ZoneId = ZoneId.systemDefault()
+  ): Long? {
+    val atDate = Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
+    var best: Long? = null
+    for (profile in profiles) {
+      if (!profile.enabled || validateVolumeProfile(profile) != null) continue
+      val overnight = profile.endMinute < profile.startMinute
+      for (offset in -1L..8L) {
+        val startDay = atDate.plusDays(offset)
+        if (profile.weekdays.indexOf(startDay.dayOfWeek.value) < 0) continue
+        val endDay = if (overnight) startDay.plusDays(1) else startDay
+        val startAt = localMinuteInstant(startDay, profile.startMinute, zone)
+        val endAt = localMinuteInstant(endDay, profile.endMinute, zone)
+        // A window wholly inside a spring-forward gap never changes the active set.
+        if (startAt >= endAt) continue
+        if (startAt > atMs) best = minOf(best ?: Long.MAX_VALUE, startAt)
+        if (endAt > atMs) best = minOf(best ?: Long.MAX_VALUE, endAt)
+      }
     }
     return best
   }

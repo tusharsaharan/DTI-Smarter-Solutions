@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, TextInput, View, useWindowDimensions } from 'react-native';
 import { CalendarClock, Minus, Plus } from 'lucide-react-native';
 import { control, radius, space, type, useTheme } from '@/theme';
@@ -10,7 +10,9 @@ import { structuredInputMinWidth } from '@/ui/numeralVariant';
 import { newVolumeProfileId, parseMinute, profileWindowLabel, resolveVolumeProfile, MAX_PROFILE_NAME,
   MAX_PROFILE_PRIORITY, WEEKDAY_LABELS, formatMinute, volumeProfileError, weekdaySummary, type ActiveVolumeProfile } from '@/state/volumeProfiles';
 import { removeVolumeProfile, setVolumeProfileEnabled, upsertVolumeProfile } from '@/state/volumeProfileActions';
+import { ambientProfileHeadline, ambientProfileResultText } from '@/state/ambientProfileStatus';
 import type { VolumeProfile } from '@/state/types';
+import { getAttuneNative, type NativeAmbientProfileStatus } from '../../modules/attune-native';
 
 interface Draft {
   id: string;
@@ -34,7 +36,7 @@ const fromProfile = (profile: VolumeProfile): Draft => ({
   priority: profile.priority,
 });
 
-/** Saved profiles plus a pure local-time preview. No ringer changes happen here yet. */
+/** Saved profiles, a local-time preview and the native scheduler's real status. */
 export function AmbientProfiles() {
   const { feature } = useTheme();
   const accent = feature('volume');
@@ -44,11 +46,33 @@ export function AmbientProfiles() {
   const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [status, setStatus] = useState<NativeAmbientProfileStatus | null>(null);
+
+  const refreshStatus = useCallback(() => {
+    const native = getAttuneNative();
+    // An OTA JS update can run before the new native method ships.
+    if (!native || typeof native.getAmbientVolumeStatus !== 'function') return;
+    void native.getAmbientVolumeStatus().then(setStatus).catch(() => {});
+  }, []);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30000);
+    const timer = setInterval(() => {
+      setNow(new Date());
+      refreshStatus();
+    }, 30000);
     return () => clearInterval(timer);
-  }, []);
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    refreshStatus();
+  }, [profiles, refreshStatus]);
+
+  useEffect(() => {
+    const native = getAttuneNative();
+    if (!native || typeof native.addListener !== 'function') return;
+    const subscription = native.addListener('onNativeStatusChanged', () => refreshStatus());
+    return () => subscription.remove();
+  }, [refreshStatus]);
 
   const active = resolveVolumeProfile(profiles, now);
   const patch = (update: Partial<Draft>) => setDraft((current) => current ? { ...current, ...update } : current);
@@ -109,7 +133,7 @@ export function AmbientProfiles() {
     haptic.success();
     setDraft(null);
     setError(null);
-    setMessage(isNew ? 'Profile saved on this phone. Scheduling is not switched on yet.'
+    setMessage(isNew ? 'Profile saved on this phone. It applies during its window.'
       : 'Profile updated on this phone.');
   };
 
@@ -175,8 +199,10 @@ export function AmbientProfiles() {
     <Card>
       <View style={{ gap: space[4] }}>
         <Preview active={active} />
+        <SchedulingStatus status={status} profiles={profiles} />
         <Text variant="callout" tone="secondary">
-          Profiles are stored on this phone. They do not change the ringer yet; scheduling is a separate step.
+          Profiles change only the ring volume, on schedule, on this phone. Silent and vibrate modes
+          and connected-headphone volume are left alone.
         </Text>
         {message ? <Text variant="callout" tone="secondary" accessibilityLiveRegion="polite">{message}</Text> : null}
       </View>
@@ -222,12 +248,33 @@ export function AmbientProfiles() {
 }
 
 function Preview({ active }: { active: ActiveVolumeProfile | null }) {
-  if (!active) return <Text variant="bodyMedium">No profile is active now</Text>;
+  if (!active) return <Text variant="bodyMedium">No profile is scheduled right now</Text>;
   return <View style={{ gap: space[2] }}>
-    <Text variant="bodyMedium">Preview: {active.profile.name} would be active</Text>
+    <Text variant="bodyMedium">Scheduled now: {active.profile.name}</Text>
     <Text variant="callout" tone="secondary">
-      {percent(active.profile.targetVolumeFraction)} ringer until {clock(active.endAt)}. This is a preview only.
+      {percent(active.profile.targetVolumeFraction)} ringer until {clock(active.endAt)}. Attune applies
+      this on schedule while the profile is enabled.
     </Text>
+  </View>;
+}
+
+function SchedulingStatus({ status, profiles }: { status: NativeAmbientProfileStatus | null; profiles: VolumeProfile[] }) {
+  if (!status) return null;
+  const headline = status.activeProfileId ? ambientProfileHeadline(status, profiles) : null;
+  const result = ambientProfileResultText(status.lastResult);
+  return <View style={{ gap: space[2] }}>
+    {headline ? (
+      <Text variant="callout" tone="secondary" accessibilityLiveRegion="polite">{headline}</Text>
+    ) : null}
+    {status.activeProfileId && result ? <Text variant="callout" tone="secondary">{result}</Text> : null}
+    <Text variant="caption" tone="tertiary">
+      {status.nextBoundaryAtMs ? `Next change ${clock(status.nextBoundaryAtMs)}` : 'No upcoming window'}
+      {status.armed ? ' · alarm armed' : ' · alarm not armed'}
+    </Text>
+    <Text variant="caption" tone="tertiary">
+      Explicit schedule · no inference confidence.
+    </Text>
+    {status.limitations.map((line) => <Text key={line} variant="caption" tone="tertiary">{line}</Text>)}
   </View>;
 }
 

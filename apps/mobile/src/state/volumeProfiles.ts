@@ -2,7 +2,7 @@ import type { VolumeProfile } from './types';
 
 /**
  * Pure model for saved Ambient Volume profiles: validation, a local-time resolver and
- * defensive serialisation. Nothing here changes the ringer; scheduling is a later milestone.
+ * defensive serialisation. Nothing here changes the ringer; the native scheduler does.
  */
 
 export const MAX_VOLUME_PROFILES = 32;

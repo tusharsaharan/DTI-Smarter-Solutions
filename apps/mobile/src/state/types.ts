@@ -204,7 +204,7 @@ export interface VolumeSample {
   reason?: string;
 }
 
-/** A saved ringer profile for a recurring local-time window. Configuration only until scheduling ships. */
+/** A saved ringer profile for a recurring local-time window, applied natively on schedule. */
 export interface VolumeProfile {
   id: string;
   name: string;

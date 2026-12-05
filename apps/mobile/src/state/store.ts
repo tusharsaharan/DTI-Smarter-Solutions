@@ -40,7 +40,7 @@ export interface AttuneState {
   attention: AttentionDay[];
   attentionLive: AttentionLiveStatus | null;
   volume: VolumeSample[];
-  /** Saved scheduled ringer profiles. Configuration only; no automatic changes yet. */
+  /** Saved scheduled ringer profiles, applied natively on their local-time windows. */
   volumeProfiles: VolumeProfile[];
 }
 

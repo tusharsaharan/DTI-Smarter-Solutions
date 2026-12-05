@@ -111,8 +111,9 @@ export default function VolumeScreen() {
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                 <Text variant="bodyMedium">Microphone access is off</Text>
                 <Text variant="callout" tone="secondary">
-                  Room noise cannot be measured without microphone access, so Ambient Volume stays off.
-                  Allow the microphone in Android settings to turn live sensing on.
+                  Room noise cannot be measured without microphone access, so live sensing stays off.
+                  Scheduled profiles still apply their saved ringer levels. Allow the microphone in
+                  Android settings to turn live sensing back on.
                 </Text>
               </View>
             </View>
