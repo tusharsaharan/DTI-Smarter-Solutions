@@ -55,7 +55,25 @@ class TimetableGridParserTest {
     assertEquals(listOf("Physics Lab"), result.entries.map { it.title })
     assertTrue(result.warnings.any { it.contains("cancelled cells") })
   }
+  @Test fun stackedLunchLettersAndMergedCellsDoNotFillGapsBetweenClasses() {
+  val headers = rows() + cell("11:00-12:00", 560, 20, 100)
+  val lunch = "LUNCH".mapIndexed { index, letter ->
+    cell(letter.toString(), 600, 168 + 16 * index, 20, 12)
+  }
+  val cells = headers + lunch + listOf(
+    cell("Merged lab", 170, 100, 300),
+    cell("Math", 170, 200),
+    cell("Physics", 370, 200)
+  )
 
+  val result = TimetableParser.parsePositions(cells.reversed())
+  val ordered = result.entries.sortedBy { it.startMinute }
+
+  assertEquals(listOf("Math", "Physics"), ordered.map { it.title })
+  assertEquals(listOf(540 to 600, 600 to 660), ordered.map { it.startMinute to it.endMinute })
+  assertTrue(result.warnings.any { it.contains("ambiguous table") })
+  assertTrue(result.warnings.any { it.contains("break, free or cancelled") })
+}
   @Test fun coordinatesOutsideGridOrAtAmbiguousBoundariesDoNotBecomeClasses() {
     val result = TimetableParser.parsePositions(rows() + listOf(cell("Footer", 170, 500), cell("Boundary", 270, 100),
       cell("Bad", -20, 100), cell("Math", 170, 200)))

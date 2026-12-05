@@ -3,6 +3,8 @@ package app.attune.attunenative.context
 enum class ActivityKind {
   STILL,
   WALKING,
+  RUNNING,
+  CYCLING,
   VEHICLE,
   UNKNOWN
 }
@@ -35,8 +37,16 @@ data class ContextSnapshot(
   val nearbyWifiAccessGranted: Boolean = false,
   val wifiSsid: String? = null,
   val wifiSsidSource: String = "unavailable",
-  val captureWarnings: List<String> = emptyList()
+  val captureWarnings: List<String> = emptyList(),
+  /** Structured availability/freshness evidence; never contains raw SSIDs or place labels. */
+  val evidence: ContextEvidence? = null,
+  val calendarAvailability: CalendarAvailability? = null
 ) {
+  val calendarSignalAvailable: Boolean
+    get() = evidence?.calendarBusy?.let { it.status == EvidenceStatus.AVAILABLE && it.fresh }
+      ?: ((calendarAccessGranted || calendarBusy) &&
+        "calendar_read_failed" !in captureWarnings && "calendar_permission_check_failed" !in captureWarnings)
+
   /**
    * Status is deliberately separate from the values above.  A false value can mean either
    * "there is no signal" or "the signal could not be read"; callers need to know which one.
@@ -46,7 +56,7 @@ data class ContextSnapshot(
     "activitySignalAvailable" to activitySignalAvailable,
     "activitySource" to activitySource,
     "calendarAccessGranted" to calendarAccessGranted,
-    "calendarSignalAvailable" to (calendarAccessGranted || calendarBusy),
+    "calendarSignalAvailable" to calendarSignalAvailable,
     "usageAccessGranted" to usageAccessGranted,
     "foregroundAppAvailable" to (usageAccessGranted && !foregroundPackage.isNullOrBlank()),
     "fineLocationPermissionGranted" to fineLocationAccessGranted,
@@ -59,7 +69,8 @@ data class ContextSnapshot(
     "nearbyWifiPermissionGranted" to nearbyWifiAccessGranted,
     "wifiSsidAvailable" to !wifiSsid.isNullOrBlank(),
     "wifiSsidSource" to wifiSsidSource,
-    "captureWarnings" to captureWarnings
+    "captureWarnings" to captureWarnings,
+    "evidence" to evidence?.toMap()
   )
 }
 
@@ -86,7 +97,7 @@ data class InterruptibilityDecision(
 class InterruptibilityClassifier {
   fun classify(snapshot: ContextSnapshot): InterruptibilityDecision {
     val hasForegroundSignal = snapshot.usageAccessGranted && !snapshot.foregroundPackage.isNullOrBlank()
-    val hasCalendarSignal = snapshot.calendarAccessGranted || snapshot.calendarBusy
+    val hasCalendarSignal = snapshot.calendarSignalAvailable
     val hasActivitySignal = snapshot.activity != ActivityKind.UNKNOWN
     val hasLocationSignal = !snapshot.locationProfile.isNullOrBlank()
     val hasWifiSignal = !snapshot.wifiSsid.isNullOrBlank()
@@ -107,7 +118,7 @@ class InterruptibilityClassifier {
 
     var score = 70
     val reasons = mutableListOf<String>()
-    if (snapshot.calendarBusy) {
+    if (hasCalendarSignal && snapshot.calendarBusy) {
       score -= 38
       reasons += "calendar_busy"
     }
@@ -123,6 +134,10 @@ class InterruptibilityClassifier {
       ActivityKind.WALKING -> {
         score -= 8
         reasons += "walking"
+      }
+      ActivityKind.RUNNING, ActivityKind.CYCLING -> {
+        score -= 8
+        reasons += snapshot.activity.name.lowercase()
       }
       ActivityKind.UNKNOWN -> Unit
     }
@@ -169,7 +184,9 @@ class InterruptibilityClassifier {
 
   private fun unavailableReasonCodes(snapshot: ContextSnapshot): List<String> = buildList {
     if (!snapshot.activitySignalAvailable) add("activity_signal_unavailable")
-    if (!snapshot.calendarAccessGranted && !snapshot.calendarBusy) add("calendar_access_unavailable")
+    if (!snapshot.calendarSignalAvailable) {
+      add(snapshot.evidence?.calendarBusy?.reason ?: "calendar_access_unavailable")
+    }
     if (!snapshot.usageAccessGranted) add("usage_access_unavailable")
     if (snapshot.usageAccessGranted && snapshot.foregroundPackage.isNullOrBlank()) {
       add("foreground_app_unavailable")
@@ -178,20 +195,6 @@ class InterruptibilityClassifier {
     if (snapshot.wifiSsid.isNullOrBlank()) add("wifi_ssid_unavailable")
   }
 
-  private fun foregroundCategory(packageName: String?): String? {
-    val packageId = packageName?.lowercase() ?: return null
-    return when {
-      packageId.contains("zoom") ||
-        packageId.contains("meet") ||
-        packageId.contains("teams") ||
-        packageId.contains("webex") -> "meeting"
-      packageId == "com.google.android.apps.maps" ||
-        packageId.contains("waze") ||
-        packageId.contains("navigation") -> "navigation"
-      packageId.contains("youtube") ||
-        packageId.contains("spotify") ||
-        packageId.contains("netflix") -> "media"
-      else -> null
-    }
-  }
+  private fun foregroundCategory(packageName: String?): String? =
+    ForegroundAppCategory.classify(packageName)?.takeUnless { it == "other" }
 }

@@ -16,13 +16,17 @@ import app.attune.attunenative.attention.GazeCalibrationRuntime
 import app.attune.attunenative.attention.UsageStatsAttentionClassifier
 import app.attune.attunenative.attention.AttentionMeasurementRecorder
 import app.attune.attunenative.attention.AttentionSensorRuntime
+import app.attune.attunenative.ambient.AmbientProfileRuntime
 import app.attune.attunenative.ambient.AmbientRuntime
 import app.attune.attunenative.ambient.AmbientUserSettings
 import app.attune.attunenative.ambient.AmbientUserSettingsStore
+import app.attune.attunenative.ambient.VolumeProfileStore
+import app.attune.attunenative.ambient.syncVolumeProfiles
 import app.attune.attunenative.context.AndroidContextSnapshotProvider
 import app.attune.attunenative.context.InterruptibilityClassifier
 import app.attune.attunenative.dnd.AndroidDndPolicyController
 import app.attune.attunenative.focus.FocusRuntime
+import app.attune.attunenative.focus.FocusPlatform
 import app.attune.attunenative.focus.AndroidTimetableImporter
 import app.attune.attunenative.focus.TimetableEntry
 import app.attune.attunenative.history.NativeHistoryStore
@@ -179,6 +183,28 @@ class AttuneNativeModule : Module() {
       AmbientUserSettingsStore(requireContext()).clear()
     }
 
+    // Persists the profile list, then reconciles the native scheduler. Malformed payloads leave
+    // the stored list untouched and do not reschedule.
+    AsyncFunction("getVolumeProfiles") {
+      VolumeProfileStore(requireContext()).read().map { it.toMap() }
+    }
+
+    AsyncFunction("syncVolumeProfiles") { raw: String ->
+      val result = syncVolumeProfiles(raw, VolumeProfileStore(requireContext()))
+      if (result.ok) AmbientProfileRuntime.get(requireContext()).reconcile()
+      result.toMap()
+    }
+
+    // Read-only scheduling status: next boundary, last result and honest limitations.
+    AsyncFunction("getAmbientVolumeStatus") {
+      AmbientProfileRuntime.get(requireContext()).status()
+    }
+
+    // Explicit reconcile for app foreground/manual refresh; never writes when the window is unchanged.
+    AsyncFunction("reconcileVolumeProfiles") {
+      AmbientProfileRuntime.get(requireContext()).reconcile()
+    }
+
     AsyncFunction("getHistory") { kind: String?, limit: Int? ->
       historySnapshot(kind, limit ?: 100)
     }
@@ -214,7 +240,8 @@ class AttuneNativeModule : Module() {
       decision.toMap() + mapOf(
         "capturedAtMs" to snapshot.capturedAtMs,
         "foregroundPackage" to snapshot.foregroundPackage,
-        "usageAccessGranted" to snapshot.usageAccessGranted
+        "usageAccessGranted" to snapshot.usageAccessGranted,
+        "evidence" to snapshot.evidence?.toMap()
       )
     }
 
@@ -223,7 +250,7 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("getFocusStatus") {
-      FocusRuntime.get(requireContext()).status()
+      FocusRuntime.get(requireContext()).status(readContextWhenDisabled = true)
     }
 
     AsyncFunction("configureFocus") { enabled: Boolean, priority: Boolean, repeat: Boolean ->
@@ -236,6 +263,20 @@ class AttuneNativeModule : Module() {
 
     AsyncFunction("clearFocusLearning") {
       FocusRuntime.get(requireContext()).clearLearning()
+    }
+
+    AsyncFunction("saveFocusPlace") { promise: Promise ->
+      val context = requireContext()
+      timetableWorker.execute {
+        runCatching { FocusRuntime.get(context).saveCurrentPlace() }.fold(
+          promise::resolve,
+          { promise.reject("ERR_FOCUS_PLACE", "Could not save the current place", null) }
+        )
+      }
+    }
+
+    AsyncFunction("clearFocusPlace") {
+      FocusRuntime.get(requireContext()).clearPlace()
     }
 
     AsyncFunction("saveFocusTimetable") { rows: List<Map<String, Any?>>, validFrom: String, validUntil: String ->
@@ -437,6 +478,7 @@ class AttuneNativeModule : Module() {
       "batteryExemption" to isIgnoringBatteryOptimizations(context),
       "keyboardEnabled" to isKeyboardSelected(context)
     )
+    val focus = FocusRuntime.get(context).status()
     return mapOf(
       "permissions" to permissions,
       "notificationAccess" to NotificationAccessChecker.isEnabled(context),
@@ -444,8 +486,8 @@ class AttuneNativeModule : Module() {
       "notificationHealth" to NotificationListenerHealth.snapshot(context),
       "notificationSemantics" to app.attune.attunenative.notification.NotificationSemanticRuntime.toMap(),
       "dndPolicyAccess" to dnd.hasPolicyAccess(),
-      "dndFilter" to dnd.currentFilter(),
-      "focus" to FocusRuntime.get(context).status(),
+      "dndFilter" to focus["dndFilter"],
+      "focus" to focus,
       "usageStatsAccess" to usageWindow.usageAccessGranted,
       "calendarAccess" to contextSnapshot.calendarAccessGranted,
       "calendarBusy" to contextSnapshot.calendarBusy,
@@ -469,6 +511,7 @@ class AttuneNativeModule : Module() {
         "lastDecision" to AmbientRuntime.lastDecision?.toMap(),
         "error" to AmbientRuntime.error
       ),
+      "ambientProfiles" to AmbientProfileRuntime.get(context).status(),
       "keyboardSelected" to isKeyboardSelected(context),
       "keyboardLearningAllowed" to KeyboardRuntime.learningAllowed,
       "keyboardLearnedTokenCount" to KeyboardRuntime.learnedTokenCount,
@@ -518,6 +561,7 @@ class AttuneNativeModule : Module() {
     val intent = when (setting.trim().lowercase()) {
       "notification_access", "notifications" -> Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
       "dnd_policy", "notification_policy" -> AndroidDndPolicyController(context).settingsIntent()
+      "focus_warning" -> FocusPlatform(context).warningSettingsIntent()
       "usage_stats", "usage" -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
       "battery_exemption", "battery" -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
       "calendar" -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {

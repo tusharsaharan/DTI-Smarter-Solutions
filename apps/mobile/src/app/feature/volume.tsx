@@ -5,6 +5,7 @@ import { Headphones, Minus, Mic, MicOff, Plus, Volume2 } from 'lucide-react-nati
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
 import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { AmbientProfiles } from '@/components/AmbientProfiles';
 import { useAttune } from '@/state/store';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
 import { haptic } from '@/lib/haptics';
@@ -110,7 +111,9 @@ export default function VolumeScreen() {
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                 <Text variant="bodyMedium">Microphone access is off</Text>
                 <Text variant="callout" tone="secondary">
-                  Room noise cannot be measured without microphone access. Any context-only decision is an estimate.
+                  Room noise cannot be measured without microphone access, so live sensing stays off.
+                  Scheduled profiles still apply their saved ringer levels. Allow the microphone in
+                  Android settings to turn live sensing back on.
                 </Text>
               </View>
             </View>
@@ -176,6 +179,10 @@ export default function VolumeScreen() {
       </Reveal>
 
       <Reveal index={6}>
+        <AmbientProfiles />
+      </Reveal>
+
+      <Reveal index={7}>
         <PrivacyCard
           senses="Room loudness, one second at a time, and a label like quiet or street."
           stays="Audio lives in memory for one second. Only the background dB, label, confidence and decision reason stay on this phone."

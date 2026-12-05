@@ -17,6 +17,7 @@ import app.attune.attunenative.AttuneEventHub
 import app.attune.attunenative.context.AndroidContextSnapshotProvider
 import app.attune.attunenative.focus.FocusRuntime
 import app.attune.attunenative.history.NativeHistoryStore
+import java.time.ZoneId
 import kotlin.math.roundToInt
 
 interface SystemVolumeController {
@@ -144,6 +145,7 @@ class AmbientSampler(
   private val sampleRate = 16_000
   private val recorderLock = Any()
   private val settingsStore = AmbientUserSettingsStore(context)
+  private val profileStore = VolumeProfileStore(context)
   private val contextProvider = AndroidContextSnapshotProvider(context)
   @Volatile private var stopRequested = false
   private var recorder: AudioRecord? = null
@@ -231,7 +233,17 @@ class AmbientSampler(
       )
       // A protected calendar/Focus context keeps the current ringer policy untouched; speech alone
       // can never make it louder or trigger a write.
-      val decision = AmbientVolumePolicy.protectSpeech(measuredDecision, classification, current)
+      val policyDecision = AmbientVolumePolicy.protectSpeech(measuredDecision, classification, current)
+      // An explicit scheduled profile owns the ring stream while its window is active. The ambient
+      // curve still records the sample, but it must not override the user's saved level.
+      val profileActive = runCatching {
+        VolumeProfileResolver.resolve(profileStore.read(), System.currentTimeMillis(), ZoneId.systemDefault()) != null
+      }.getOrDefault(false)
+      val decision = if (profileActive) {
+        policyDecision.copy(targetVolume = current, changed = false, reason = "scheduled_profile_active")
+      } else {
+        policyDecision
+      }
       val applied = decision.changed && volumeController.setRingVolume(decision.targetVolume, settings.leaveHeadphonesAlone)
       val finalDecision = if (applied || !decision.changed) {
         decision

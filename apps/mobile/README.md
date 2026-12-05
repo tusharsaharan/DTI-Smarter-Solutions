@@ -122,14 +122,23 @@ Review every extracted class before saving. Choose inclusive term dates covering
 Enable **Predict busy moments** to allow a native **60-second warning with Skip**. Allow both
 DND access and notifications, including the Smart Focus warnings channel. Manual DND starts
 immediately only when you explicitly choose it. Local CPU gradient boosting learns from reviewed
-timetable expectations and explicit On/Off/Skip choices, never its own predictions. Derived samples
+timetable expectations and confirmed On/Off or explicit Skip choices. A repeated action within the
+same decision window replaces the older choice; failed DND writes supply no training label. Derived samples
 expire after 45 days; old timetable priors are removed when the term expires. Estimated confidence
 does not prove attendance or busyness.
+
+The live Android calendar distinguishes free time from denied access or a failed read. It uses busy
+event start and end times. An imported `.ics` file remains a separate, reviewed timetable snapshot.
+With activity permission and automatic Focus enabled, Android activity transitions can add recent
+motion evidence. Missing, stale and unsupported observations stay unknown. Use **Use current
+location as campus** while on campus to set an optional location anchor. Routine checks use recent cached
+fixes or the exact Wi-Fi access point saved during setup and never start location sensors.
 
 Kotlin confirms actual system notification presence before starting the full 60-second countdown;
 Skip is available during warning preparation too. It rechecks current evidence, rule revision,
 warning visibility and monotonic time at the policy/filter write boundaries. A deadline more than
-15 seconds late is dropped. Countdown replay is blocked across process death/reboot and clock
+15 seconds late is dropped. Automatic activation requires a scheduled restoration alarm. Android 15+
+reads back Attune’s own rule separately from the combined Android DND state. Countdown replay is blocked across process death/reboot and clock
 changes; force-stop disables alarms until reopening. Inexact Android
 alarms/Doze can delay warnings and restoration. Attune preserves pre-existing DND, unrelated
 snapshots and user overrides; automatic timetable sessions never end a manual session. New
@@ -153,13 +162,13 @@ still be delayed or coalesced. After a process-death
 observation gap, Attune relinquishes ownership in every phase without changing DND; manage that state
 in Android settings. Android does not provide an atomic compare-and-set DND operation.
 
-Timetable/model/choices stay encrypted in private no-backup storage. **Delete Focus data**
+Timetable, learning choices and the rounded campus anchor stay encrypted in private no-backup storage.
+No raw location fix, activity history, or Wi-Fi name is retained. **Delete Focus data**
 disables automatic Focus, cancels pending warnings and restores owned automatic DND; manual DND
 remains unchanged. Deletion reports a failure if storage or automatic restoration cannot finish,
 rather than claiming success. Raw imports
 are discarded. Google's OCR SDK may send usage/performance metrics, not timetable content.
-Activity transitions/geofences, call-response training, Quick Settings tiles and widgets are not
-implemented and must not be presented as sensed signals or completed capabilities.
+Campus detection uses a recent fix or a saved access point; it doesn't run a background geofence.
 
 Physical Smart Focus acceptance checks:
 
@@ -173,6 +182,9 @@ Physical Smart Focus acceptance checks:
   access, dismiss the warning and change evidence during countdown; automatic activation must cancel.
 - Let a future calendar event approach: it must not be busy now. Exclude all-day/free/cancelled/
   declined events. Pause/stop/lock the foreground app and verify the old app signal disappears.
+- Enable activity recognition, observe a supported transition, then check expiry and revocation.
+  Set campus with a fresh location fix, move outside the campus radius, and check that approximate
+  or stale location produces an unknown result unless the setup access point is available.
 - Kill the process, reboot, change wall time/timezone and delay alarms with Doze. Old countdowns
   must never apply; reviewed timezone remains fixed until resaving. Verify term expiry removes priors.
 - Start DND in Android first, change DND yourself during an Attune session, and start manual Attune

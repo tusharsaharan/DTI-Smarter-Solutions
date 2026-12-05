@@ -1,6 +1,9 @@
 package app.attune.attunenative.context
 
+import app.attune.attunenative.context.CalendarBusyWindow.Interval
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,5 +26,33 @@ class CalendarBusyWindowTest {
     assertFalse(busy(availability = 1))
     assertFalse(busy(deleted = true))
     assertFalse(busy(allDay = true))
+  }
+
+  @Test fun futureEventsWakeAtTheirStartWithoutCurrentlyBeingBusy() {
+    val read = CalendarBusyWindow.availability(100, 300, listOf(Interval(130, 150), Interval(110, 120)))
+    assertFalse(read.busy)
+    assertNull(read.busyFromMs)
+    assertEquals(110L, read.nextBoundaryAtMs)
+  }
+
+  @Test fun adjacentAndIntersectingEventsKeepOneContinuousBusyWindow() {
+    val events = listOf(Interval(160, 190), Interval(120, 165), Interval(90, 120), Interval(192, 210))
+    val read = CalendarBusyWindow.availability(100, 300, events)
+    assertTrue(read.busy)
+    assertEquals(90L, read.busyFromMs)
+    assertEquals(190L, read.busyUntilMs)
+    assertEquals(190L, read.nextBoundaryAtMs)
+
+    val atEnd = CalendarBusyWindow.availability(190, 300, events)
+    assertFalse(atEnd.busy)
+    assertEquals(192L, atEnd.nextBoundaryAtMs)
+  }
+
+  @Test fun anEmptyResultRetainsTheKnownSearchHorizon() {
+    val read = CalendarBusyWindow.availability(100, 300, listOf(Interval(50, 100), Interval(301, 320)))
+    assertFalse(read.busy)
+    assertNull(read.nextBoundaryAtMs)
+    assertEquals(100L, read.observedAtMs)
+    assertEquals(300L, read.searchedUntilMs)
   }
 }

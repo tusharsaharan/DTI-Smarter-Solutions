@@ -40,6 +40,21 @@ class InterruptibilityTest {
   }
 
   @Test
+  fun aFailedCalendarQueryIsUnavailableEvenWithCalendarPermission() {
+    val observations = ContextObservations(100, calendarAccessGranted = true, calendarReadFailed = true)
+    val result = InterruptibilityClassifier().classify(ContextSnapshot(
+      capturedAtMs = 100,
+      calendarAccessGranted = true,
+      evidence = ContextEvidenceBuilder.build(observations)
+    ))
+
+    assertNull(result.score)
+    assertFalse(result.shouldSuppress)
+    assertEquals(false, result.contextStatus["calendarSignalAvailable"])
+    assertTrue("calendar_read_failed" in result.reasonCodes)
+  }
+
+  @Test
   fun permissionsDoNotPretendThatUnimplementedSignalsExist() {
     val snapshot = ContextSnapshot(
       capturedAtMs = 1L,

@@ -6,12 +6,15 @@ import { setState } from './store';
 export async function refreshFocusState(): Promise<void> {
   const native = getAttuneNative();
   if (!native) return;
-  const [focusRaw, snapshot] = await Promise.all([native.getFocusStatus(), native.getStatusSnapshot()]);
-  const focus = mapFocusStatus(focusRaw);
+  const raw = await native.getFocusStatus();
+  const focus = mapFocusStatus(raw);
   if (!focus) return;
+  // Older development APKs still expose the Android filter on the general snapshot only.
+  const legacyFilter = 'dndFilter' in raw ? null : (await native.getStatusSnapshot()).dndFilter;
+  const filter = focus.dndFilter ?? (typeof legacyFilter === 'number' ? legacyFilter : null);
   setState((state) => ({
     focus,
-    dndActive: typeof snapshot.dndFilter === 'number' && [2, 3, 4].includes(snapshot.dndFilter),
+    dndActive: filter === null ? state.dndActive : [2, 3, 4].includes(filter),
     features: { ...state.features, focus: { ...state.features.focus, enabled: focus.enabled,
       headline: focus.reason, mode: focus.enabled ? 'reduced' : 'off' } },
   }));

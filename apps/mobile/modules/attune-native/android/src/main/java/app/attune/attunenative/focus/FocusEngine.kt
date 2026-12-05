@@ -1,5 +1,6 @@
 package app.attune.attunenative.focus
 
+import app.attune.attunenative.context.ActivityKind
 import app.attune.attunenative.context.ContextSnapshot
 import java.time.Instant
 import java.time.LocalDate
@@ -73,43 +74,60 @@ object FocusTimetable {
 
   /** One next wake, never a repeating polling alarm. A learned model uses half-hour bins. */
   fun nextBoundary(schedule: FocusSchedule?, nowMs: Long, learned: Boolean, zone: String): Long? {
-    val candidates = mutableListOf<Long>()
-    if (schedule != null && nowMs < schedule.expiresAtMs()) {
-      val date = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of(schedule.timeZone)).toLocalDate()
-      for (offset in 0L..7L) occurrences(schedule, date.plusDays(offset)).forEach {
-        if (it.startAtMs > nowMs) candidates += it.startAtMs
-        if (it.endAtMs > nowMs) candidates += it.endAtMs
+    val timetable = schedule?.let { nextTimetableBoundary(it, nowMs) }
+    if (!learned) return timetable
+    val local = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of(zone))
+    val learnedBoundary = local.withSecond(0).withNano(0).minusMinutes((local.minute % 30).toLong())
+      .plusMinutes(30).toInstant().toEpochMilli()
+    return if (timetable == null) learnedBoundary else minOf(timetable, learnedBoundary)
+  }
+
+  private fun nextTimetableBoundary(schedule: FocusSchedule, nowMs: Long): Long? {
+    var next = schedule.expiresAtMs()
+    if (next <= nowMs) return null
+    val zone = ZoneId.of(schedule.timeZone)
+    val begins = LocalDate.parse(schedule.validFrom).atStartOfDay(zone).toInstant().toEpochMilli()
+    if (begins > nowMs) return begins
+
+    val lastDate = LocalDate.parse(schedule.validUntil)
+    var date = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    // A date-specific import may have a gap of several weeks. The reviewed term bounds the search.
+    while (date <= lastDate && date.atStartOfDay(zone).toInstant().toEpochMilli() < next) {
+      for (occurrence in occurrences(schedule, date)) {
+        if (occurrence.startAtMs > nowMs) next = minOf(next, occurrence.startAtMs)
+        if (occurrence.endAtMs > nowMs) next = minOf(next, occurrence.endAtMs)
       }
-      if (schedule.expiresAtMs() > nowMs) candidates += schedule.expiresAtMs()
-      val begins = LocalDate.parse(schedule.validFrom).atStartOfDay(ZoneId.of(schedule.timeZone)).toInstant().toEpochMilli()
-      if (begins > nowMs) candidates += begins
+      date = date.plusDays(1)
     }
-    if (learned) {
-      val local = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of(zone))
-      candidates += local.withSecond(0).withNano(0).minusMinutes((local.minute % 30).toLong())
-        .plusMinutes(30).toInstant().toEpochMilli()
-    }
-    return candidates.filter { it > nowMs }.minOrNull()
+    return next
   }
 }
 
 /** No raw calendar title, package, SSID, location, audio or camera data is retained. */
 data class FocusFeatures(val values: List<Double>) {
   fun valid(): Boolean = values.size == SIZE && values.all { it.isFinite() && it in 0.0..1.0 }
+  fun upgrade(): FocusFeatures = if (values.size == PREVIOUS_SIZE) FocusFeatures(values + List(SIZE - PREVIOUS_SIZE) { 0.0 }) else this
 
   companion object {
-    const val SIZE = 14
+    private const val PREVIOUS_SIZE = 14
+    const val SIZE = 18
     fun at(nowMs: Long, zone: String, scheduled: Boolean, context: ContextSnapshot?): FocusFeatures {
       val local = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of(zone))
       val fresh = context?.takeIf { nowMs - it.capturedAtMs in 0L..120_000L }
+      val activity = fresh?.takeIf { it.activitySignalAvailable }?.activity?.takeUnless { it == ActivityKind.UNKNOWN }
+      val place = fresh?.locationProfile
       return FocusFeatures((1..7).map { if (local.dayOfWeek.value == it) 1.0 else 0.0 } + listOf(
         (local.hour * 60 + local.minute) / 1440.0,
         if (scheduled) 1.0 else 0.0,
-        if (fresh?.calendarAccessGranted == true && fresh.calendarBusy && "calendar_read_failed" !in fresh.captureWarnings) 1.0 else 0.0,
-        if (fresh?.calendarAccessGranted == true && "calendar_read_failed" !in fresh.captureWarnings) 1.0 else 0.0,
+        if (fresh?.calendarAccessGranted == true && fresh.calendarSignalAvailable && fresh.calendarBusy) 1.0 else 0.0,
+        if (fresh?.calendarAccessGranted == true && fresh.calendarSignalAvailable) 1.0 else 0.0,
         if (fresh?.headphonesConnected == true) 1.0 else 0.0,
         if (fresh?.charging == true) 1.0 else 0.0,
-        if (fresh?.usageAccessGranted == true && !fresh.foregroundPackage.isNullOrBlank()) 1.0 else 0.0
+        if (fresh?.usageAccessGranted == true && !fresh.foregroundPackage.isNullOrBlank()) 1.0 else 0.0,
+        if (activity != null && activity != ActivityKind.STILL) 1.0 else 0.0,
+        if (activity != null) 1.0 else 0.0,
+        if (place == "college") 1.0 else 0.0,
+        if (place in setOf("college", "outside")) 1.0 else 0.0
       ))
     }
   }
@@ -123,21 +141,37 @@ data class FocusSample(
   val features: FocusFeatures,
   val focused: Boolean,
   val source: FocusLabelSource,
-  val scheduleRevision: String? = null
+  val scheduleRevision: String? = null,
+  val decisionKey: String? = null
 )
 
 object FocusLearning {
   const val MAX_SAMPLES = 256
   const val RETENTION_MS = 45L * 24 * 60 * 60 * 1000
+  private const val RETRY_WINDOW_MS = 120_000L
+  private const val TIME_BIN_MS = 30 * 60_000L
 
-  fun usable(samples: List<FocusSample>, schedule: FocusSchedule?, nowMs: Long): List<FocusSample> =
-    samples.asSequence().filter {
+  fun usable(samples: List<FocusSample>, schedule: FocusSchedule?, nowMs: Long): List<FocusSample> {
+    val rows = samples.asSequence().filter {
       it.features.valid() && it.atMs > 0 && nowMs - it.atMs in 0L..RETENTION_MS &&
         (it.source != FocusLabelSource.TIMETABLE_PRIOR ||
           (schedule?.validAt(nowMs) == true && it.scheduleRevision == schedule.revision))
-    }.distinctBy { it.id }.sortedWith(compareBy<FocusSample> {
+    }.sortedWith(compareBy<FocusSample> {
       if (it.source == FocusLabelSource.TIMETABLE_PRIOR) 1 else 0
-    }.thenByDescending { it.atMs }).take(MAX_SAMPLES).toList()
+    }.thenByDescending { it.atMs }).distinctBy { it.id }
+    val episodes = mutableSetOf<String>()
+    var lastChoiceAtMs: Long? = null
+    return rows.filter { row ->
+      if (row.source == FocusLabelSource.TIMETABLE_PRIOR) true else {
+        val newestNearby = lastChoiceAtMs?.let { it - row.atMs <= RETRY_WINDOW_MS } == true
+        val firstInEpisode = episodes.add(row.decisionKey ?: timeEpisode(row.atMs))
+        lastChoiceAtMs = row.atMs
+        !newestNearby && firstInEpisode
+      }
+    }.take(MAX_SAMPLES).toList()
+  }
+
+  fun timeEpisode(atMs: Long): String = "b:${atMs - atMs % TIME_BIN_MS}"
 
   /** At most 128 weak prior rows, all <= now; predictions never enter this function as labels. */
   fun priors(schedule: FocusSchedule?, nowMs: Long): List<FocusSample> {
@@ -252,6 +286,16 @@ object FocusStatusMetrics {
 }
 
 object FocusPredictor {
+  fun calendarOccurrence(context: ContextSnapshot, nowMs: Long): FocusOccurrence? {
+    val calendar = context.calendarAvailability ?: return null
+    val start = calendar.busyFromMs ?: return null
+    val end = calendar.busyUntilMs ?: return null
+    if (!context.calendarAccessGranted || !context.calendarSignalAvailable ||
+      nowMs - calendar.observedAtMs !in 0L..120_000L || nowMs !in start until end) return null
+    // Overlapping instances can join or leave without breaking the same continuous busy window.
+    return FocusOccurrence("c:$end", start, end)
+  }
+
   fun predict(schedule: FocusSchedule?, model: FocusModel, nowMs: Long, zone: String,
     context: ContextSnapshot): FocusPrediction? {
     if (nowMs - context.capturedAtMs !in 0L..120_000L || model.trainedAtMs <= 0 ||
@@ -263,26 +307,25 @@ object FocusPredictor {
     // No extrapolated automatic action from only timetable labels outside reviewed occurrences.
     if (occurrence == null && model.positiveFeedbackCount < 3) return null
     val local = Instant.ofEpochMilli(nowMs).atZone(ZoneId.of(zone))
-    val calendar = features.values[9] == 1.0
+    val calendar = calendarOccurrence(context, nowMs)
     // A single-class dataset can fit a high constant score. Never turn three On choices at
     // one time into an all-day routine: require support in this weekly bin, or repeated real
     // busy-calendar confirmations, before extrapolating outside a reviewed occurrence.
     if (occurrence == null && (model.positiveTimeBins["${local.dayOfWeek.value}:${(local.hour * 60 + local.minute) / 30}"] ?: 0) < 3 &&
-      !(calendar && model.positiveCalendarFeedbackCount >= 3)) return null
-    val binMinutes = if (calendar) 15 else 30
-    val binStart = local.withSecond(0).withNano(0).minusMinutes((local.minute % binMinutes).toLong()).toInstant().toEpochMilli()
+      !(calendar != null && model.positiveCalendarFeedbackCount >= 3)) return null
+    val binStart = local.withSecond(0).withNano(0).minusMinutes((local.minute % 30).toLong()).toInstant().toEpochMilli()
     val source = when {
       model.feedbackCount > 0 && occurrence != null -> "personalized_timetable_local_gbdt"
       occurrence != null -> "timetable_prior_local_gbdt"
-      calendar -> "personalized_calendar_local_gbdt"
+      calendar != null -> "personalized_calendar_local_gbdt"
       else -> "personalized_time_local_gbdt"
     }
-    val end = occurrence?.endAtMs ?: (binStart + binMinutes * 60_000L)
+    val end = (occurrence ?: calendar)?.endAtMs ?: (binStart + 30 * 60_000L)
     if (end <= nowMs) return null
     // A bounded evidence-strength estimate, deliberately not a calibrated statistical certainty.
     val confidence = (abs(probability - 0.5) * 1.5 + min(model.feedbackCount, 10) * 0.02).coerceIn(0.0, 0.90)
-    return FocusPrediction(occurrence?.key ?: "${if (calendar) "c" else "b"}:$binStart", if (occurrence != null) "reviewed_timetable_prediction" else
-      if (calendar) "learned_busy_calendar_prediction" else "learned_focus_time_prediction", source, confidence, probability, end, features)
+    return FocusPrediction((occurrence ?: calendar)?.key ?: "b:$binStart", if (occurrence != null) "reviewed_timetable_prediction" else
+      if (calendar != null) "learned_busy_calendar_prediction" else "learned_focus_time_prediction", source, confidence, probability, end, features)
   }
 }
 
@@ -300,6 +343,27 @@ data class FocusPending(val id: String, val createdAtMs: Long, val createdElapse
 }
 
 enum class FocusDeadline { WAIT, APPLY, DROP }
+
+/** A failed scheduling attempt never stands in for an installed native end alarm. */
+internal class FocusRestorationAlarm {
+  private var armedAtMs: Long? = null
+  private var owner: String? = null
+
+  fun armed(atMs: Long, session: String): Boolean = armedAtMs == atMs && owner == session
+
+  fun arm(atMs: Long, session: String, schedule: (Long, String) -> Boolean): Boolean {
+    if (armed(atMs, session)) return true
+    if (!schedule(atMs, session)) return false
+    armedAtMs = atMs
+    owner = session
+    return true
+  }
+
+  fun clear() {
+    armedAtMs = null
+    owner = null
+  }
+}
 
 object FocusCountdownSafety {
   fun canArm(prediction: FocusPrediction, nowMs: Long): Boolean =
@@ -327,7 +391,7 @@ object FocusCountdownSafety {
 object FocusDeletionSafety {
   fun reset(state: FocusState, ruleRevision: String, timeZone: String): FocusState = state.copy(
     enabled = false, schedule = null, samples = emptyList(), model = FocusModel(-4.0, emptyList(), 0, 0, 0, 0),
-    ruleRevision = ruleRevision, timeZone = timeZone, suppressions = emptyList(), cooldownUntilMs = 0
+    ruleRevision = ruleRevision, timeZone = timeZone, suppressions = emptyList(), cooldownUntilMs = 0, place = null
   )
   fun restoreAutomaticOnly(owned: FocusOwnedSession?): Boolean = owned?.origin == "automatic"
   fun succeeded(saved: Boolean, remainingOwned: FocusOwnedSession?): Boolean =

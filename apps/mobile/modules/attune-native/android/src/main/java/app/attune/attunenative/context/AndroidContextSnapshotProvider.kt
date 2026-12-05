@@ -19,102 +19,178 @@ interface ContextSnapshotProvider {
   fun snapshot(): ContextSnapshot
 }
 
-class AndroidContextSnapshotProvider(private val context: Context) : ContextSnapshotProvider {
+class AndroidContextSnapshotProvider(
+  private val context: Context,
+  private val includeCalendarBoundaries: Boolean = false,
+  private val includeFocusSignals: Boolean = false,
+  private val focusPlace: () -> FocusPlaceAnchor? = { null }
+) : ContextSnapshotProvider {
   override fun snapshot(): ContextSnapshot {
     val capturedAtMs = System.currentTimeMillis()
     val warnings = mutableListOf<String>()
-    val usageAccess = safe(warnings, "usage_permission_check_failed", false) { hasUsageStatsAccess() }
-    val calendarAccess = safe(warnings, "calendar_permission_check_failed", false) { hasCalendarAccess() }
-    val activityRecognitionAccess = safe(
+    // A thrown permission check is a read failure, not a confirmed denial.
+    val usageAccess = checkBoolean(warnings, "usage_permission_check_failed") { usageStatsAccess() }
+    val calendarAccess = checkBoolean(warnings, "calendar_permission_check_failed") {
+      hasPermission(Manifest.permission.READ_CALENDAR)
+    }
+    val activityRecognitionAccess = checkBoolean(
       warnings,
-      "activity_recognition_permission_check_failed",
-      false
-    ) { hasActivityRecognitionAccess() }
-    val fineLocationAccess = safe(warnings, "fine_location_permission_check_failed", false) {
-      hasFineLocationAccess()
+      "activity_recognition_permission_check_failed"
+    ) { hasPermission(activityRecognitionPermission()) }
+    val fineLocationAccess = checkBoolean(warnings, "fine_location_permission_check_failed") {
+      hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     }
-    val coarseLocationAccess = safe(warnings, "coarse_location_permission_check_failed", false) {
-      hasCoarseLocationAccess()
+    val coarseLocationAccess = checkBoolean(warnings, "coarse_location_permission_check_failed") {
+      hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
     }
+    val fineGranted = fineLocationAccess == true
+    val coarseGranted = coarseLocationAccess == true
+    val locationGranted = fineGranted || coarseGranted
+    // Only uncertain when every check failed without a definitive grant.
+    val locationPermissionReadFailed =
+      (fineLocationAccess == null || coarseLocationAccess == null) && !locationGranted
     val locationServicesEnabled = safe(warnings, "location_services_check_failed", false) {
       locationServicesEnabled()
     }
-    val wifiAccess = safe(warnings, "wifi_permission_check_failed", false) { hasWifiAccess() }
-    val nearbyWifiAccess = safe(warnings, "nearby_wifi_permission_check_failed", false) {
-      hasNearbyWifiAccess()
+    val wifiAccess = checkBoolean(warnings, "wifi_permission_check_failed") {
+      hasPermission(Manifest.permission.ACCESS_WIFI_STATE)
     }
+    val nearbyWifiAccess = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      // Pre-33 has no NEARBY_WIFI_DEVICES permission; absence is a definitive false, not failure.
+      false
+    } else {
+      checkBoolean(warnings, "nearby_wifi_permission_check_failed") {
+        hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+      }
+    }
+    val wifiAccessGranted = wifiAccess == true
+    val nearbyWifiAccessGranted = nearbyWifiAccess == true
+    val networkPermissionReadFailed = wifiAccess == null || nearbyWifiAccess == null
     val wifi = safe(warnings, "wifi_ssid_read_failed", null) {
       readWifiSsid(
-        locationAccessGranted = fineLocationAccess || coarseLocationAccess,
+        locationAccessGranted = locationGranted,
         locationServicesEnabled = locationServicesEnabled,
-        wifiAccessGranted = wifiAccess,
-        nearbyWifiAccessGranted = nearbyWifiAccess
+        wifiAccessGranted = wifiAccessGranted,
+        nearbyWifiAccessGranted = nearbyWifiAccessGranted
       )
     }
+    val calendarAvailability = if (calendarAccess == true) {
+      safe(warnings, "calendar_read_failed", null) { readCalendarAvailability(capturedAtMs) }
+    } else {
+      null
+    }
+    val calendarBusy = calendarAvailability?.busy == true
+    // Foreground evidence keeps its own observation time; a recent snapshot must not make an old
+    // app-resume event look fresh.
+    val foreground = if (usageAccess == true) {
+      safe(warnings, "foreground_app_read_failed", null) { foregroundObservation() }
+    } else {
+      null
+    }
+    val foregroundPackage = foreground
+      ?.takeIf { capturedAtMs - it.resumedAtMs in 0..ContextEvidenceBuilder.FRESHNESS_WINDOW_MS }
+      ?.packageName
+    val chargingObservation = safe(warnings, "charging_read_failed", null) { chargingObservation() }
+    val headphonesObservation = safe(warnings, "headphones_read_failed", null) { headphonesObservation() }
+    val wifiSource = wifiSsidSource(
+      wifiSsid = wifi,
+      locationAccessGranted = locationGranted,
+      locationServicesEnabled = locationServicesEnabled,
+      wifiAccessGranted = wifiAccessGranted,
+      nearbyWifiAccessGranted = nearbyWifiAccessGranted
+    )
+    val activityEvidence = if (!includeFocusSignals) null else if (activityRecognitionAccess == null) {
+      SignalEvidence.readFailed(FocusActivityState.SOURCE, "activity_recognition_permission_check_failed")
+    } else {
+      FocusActivitySignal.evidence(activityRecognitionAccess, capturedAtMs)
+    }
+    val activity = ActivityKind.entries.firstOrNull { it.name.lowercase() == activityEvidence?.value }
+      ?: ActivityKind.UNKNOWN
+    val place = if (includeFocusSignals) {
+      FocusPlaceSource.evidence(context, focusPlace(), locationGranted, locationServicesEnabled, capturedAtMs)
+    } else null
+    val observations = ContextObservations(
+      capturedAtMs = capturedAtMs,
+      calendarAccessGranted = calendarAccess == true,
+      calendarPermissionReadFailed = "calendar_permission_check_failed" in warnings,
+      calendarReadFailed = "calendar_read_failed" in warnings,
+      calendarBusy = calendarBusy,
+      usageAccessGranted = usageAccess == true,
+      usagePermissionReadFailed = "usage_permission_check_failed" in warnings,
+      foregroundReadFailed = "foreground_app_read_failed" in warnings,
+      foreground = foreground,
+      chargingReadFailed = "charging_read_failed" in warnings,
+      charging = chargingObservation,
+      headphonesReadFailed = "headphones_read_failed" in warnings,
+      headphonesConnected = headphonesObservation,
+      networkPermissionReadFailed = networkPermissionReadFailed,
+      wifiReadFailed = "wifi_ssid_read_failed" in warnings,
+      networkIdentifierAvailable = wifi != null,
+      networkSource = wifiSource,
+      fineLocationGranted = fineGranted,
+      coarseLocationGranted = coarseGranted,
+      locationPermissionReadFailed = locationPermissionReadFailed,
+      locationServicesEnabled = locationServicesEnabled,
+      locationServicesReadFailed = "location_services_check_failed" in warnings,
+      captureWarnings = warnings.distinct(),
+      activityEvidence = activityEvidence,
+      placeEvidence = place
+    )
 
     return ContextSnapshot(
       capturedAtMs = capturedAtMs,
-      // Activity Recognition is declared and reported, but no transition client/classifier is
-      // wired yet. Never turn the permission into a fabricated activity value.
-      activity = ActivityKind.UNKNOWN,
-      foregroundPackage = if (usageAccess) {
-        safe(warnings, "foreground_app_read_failed", null) { foregroundPackage() }
-      } else {
-        null
-      },
-      headphonesConnected = safe(warnings, "headphones_read_failed", false) { headphonesConnected() },
-      charging = safe(warnings, "charging_read_failed", false) { charging() },
-      calendarBusy = if (calendarAccess) {
-        safe(warnings, "calendar_read_failed", false) { calendarBusy() }
-      } else {
-        false
-      },
-      calendarAccessGranted = calendarAccess,
-      usageAccessGranted = usageAccess,
-      activityRecognitionAccessGranted = activityRecognitionAccess,
-      activitySignalAvailable = false,
-      activitySource = "not_implemented",
-      fineLocationAccessGranted = fineLocationAccess,
-      coarseLocationAccessGranted = coarseLocationAccess,
+      activity = activity,
+      foregroundPackage = foregroundPackage,
+      headphonesConnected = headphonesObservation == true,
+      charging = chargingObservation == true,
+      calendarBusy = calendarBusy,
+      calendarAccessGranted = calendarAccess == true,
+      usageAccessGranted = usageAccess == true,
+      activityRecognitionAccessGranted = activityRecognitionAccess == true,
+      activitySignalAvailable = activityEvidence?.status == EvidenceStatus.AVAILABLE,
+      activitySource = activityEvidence?.source ?: "not_implemented",
+      fineLocationAccessGranted = fineGranted,
+      coarseLocationAccessGranted = coarseGranted,
       locationServicesEnabled = locationServicesEnabled,
-      // No location provider/geofence is implemented in this module. A Wi-Fi SSID is exposed
-      // separately as a best-effort local network signal; it is not a location claim.
-      locationSource = "not_implemented",
-      wifiAccessGranted = wifiAccess,
-      nearbyWifiAccessGranted = nearbyWifiAccess,
+      locationProfile = place?.value as? String,
+      locationSource = place?.source ?: "not_implemented",
+      wifiAccessGranted = wifiAccessGranted,
+      nearbyWifiAccessGranted = nearbyWifiAccessGranted,
       wifiSsid = wifi,
-      wifiSsidSource = wifiSsidSource(
-        wifiSsid = wifi,
-        locationAccessGranted = fineLocationAccess || coarseLocationAccess,
-        locationServicesEnabled = locationServicesEnabled,
-        wifiAccessGranted = wifiAccess,
-        nearbyWifiAccessGranted = nearbyWifiAccess
-      ),
-      captureWarnings = warnings.distinct()
+      wifiSsidSource = wifiSource,
+      captureWarnings = observations.captureWarnings,
+      evidence = ContextEvidenceBuilder.build(observations),
+      calendarAvailability = calendarAvailability
     )
   }
 
-  fun hasCalendarAccess(): Boolean = hasPermission(Manifest.permission.READ_CALENDAR)
+  fun hasCalendarAccess(): Boolean =
+    runCatching { hasPermission(Manifest.permission.READ_CALENDAR) }.getOrDefault(false)
 
   fun hasActivityRecognitionAccess(): Boolean =
-    hasPermission(Manifest.permission.ACTIVITY_RECOGNITION)
+    runCatching { hasPermission(activityRecognitionPermission()) }.getOrDefault(false)
 
-  fun hasFineLocationAccess(): Boolean = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+  fun hasFineLocationAccess(): Boolean =
+    runCatching { hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) }.getOrDefault(false)
 
-  fun hasCoarseLocationAccess(): Boolean = hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+  fun hasCoarseLocationAccess(): Boolean =
+    runCatching { hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) }.getOrDefault(false)
 
   fun hasLocationAccess(): Boolean = hasFineLocationAccess() || hasCoarseLocationAccess()
 
-  fun hasWifiAccess(): Boolean = hasPermission(Manifest.permission.ACCESS_WIFI_STATE)
+  fun hasWifiAccess(): Boolean =
+    runCatching { hasPermission(Manifest.permission.ACCESS_WIFI_STATE) }.getOrDefault(false)
 
   fun hasNearbyWifiAccess(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-    hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+    runCatching { hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES) }.getOrDefault(false)
 
-  private fun calendarBusy(): Boolean {
-    val now = System.currentTimeMillis()
+  private fun readCalendarAvailability(now: Long): CalendarAvailability {
+    // Calendar Instances can expand recurring events while querying. Shared snapshot callers only
+    // need current availability; Focus explicitly asks for one bounded upcoming window.
+    val searchUntil = now + if (includeCalendarBoundaries) CALENDAR_LOOKAHEAD_MS else 1L
     val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
       .appendPath(now.toString())
-      .appendPath((now + 1L).toString())
+      .appendPath(searchUntil.toString())
       .build()
     return context.contentResolver.query(
         uri,
@@ -126,18 +202,27 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
         null,
         null
       )?.use { cursor ->
+        val intervals = ArrayList<CalendarBusyWindow.Interval>()
+        var readCount = 0
         while (cursor.moveToNext()) {
+          check(++readCount <= MAX_CALENDAR_ROWS) { "calendar_query_limit" }
           if (cursor.isNull(0) || cursor.isNull(1)) continue
-          if (CalendarBusyWindow.isBusyNow(now, cursor.getLong(0), cursor.getLong(1),
+          val begin = cursor.getLong(0)
+          val end = cursor.getLong(1)
+          if (CalendarBusyWindow.isBusyEvent(begin, end,
               cursor.getInt(2) != 0, cursor.getInt(3), cursor.getInt(4), cursor.getInt(5),
-              cursor.getInt(6) != 0)) return@use true
+              cursor.getInt(6) != 0)) {
+            intervals += CalendarBusyWindow.Interval(begin, end)
+          }
         }
-        false
-      } ?: false
+        CalendarBusyWindow.availability(now, searchUntil, intervals)
+      } ?: error("calendar_cursor_unavailable")
   }
 
-  fun hasUsageStatsAccess(): Boolean = runCatching {
-    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+  /** Throwing form used by the snapshot so a failed check is distinguishable from a denial. */
+  private fun usageStatsAccess(): Boolean {
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+      ?: throw IllegalStateException("app_ops_unavailable")
     val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       appOps.unsafeCheckOpNoThrow(
         AppOpsManager.OPSTR_GET_USAGE_STATS,
@@ -152,10 +237,13 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
         context.packageName
       )
     }
-    mode == AppOpsManager.MODE_ALLOWED
-  }.getOrDefault(false)
+    return mode == AppOpsManager.MODE_ALLOWED
+  }
 
-  private fun foregroundPackage(): String? = runCatching {
+  /** Non-throwing helper kept for existing callers; failures read as "not granted". */
+  fun hasUsageStatsAccess(): Boolean = runCatching { usageStatsAccess() }.getOrDefault(false)
+
+  private fun foregroundObservation(): ForegroundObservation? = runCatching {
     val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
       ?: return null
     val now = System.currentTimeMillis()
@@ -174,16 +262,17 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
           event.eventType == UsageEvents.Event.ACTIVITY_STOPPED) && event.packageName == current) {
         current = null
       } else if (event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE ||
-          event.eventType == UsageEvents.Event.KEYGUARD_SHOWN) {
+        event.eventType == UsageEvents.Event.KEYGUARD_SHOWN) {
         current = null
       }
     }
-    // A historical app-resume is not proof of an ongoing call or meeting.
-    current?.takeIf { now - resumedAt in 0..120_000L }
+    // A historical app-resume is not proof of an ongoing call or meeting. The observation keeps
+    // its resumedAt so freshness is judged against the actual resume, not the snapshot time.
+    current?.let { ForegroundObservation(it, resumedAt) }
   }.getOrNull()
 
-  private fun headphonesConnected(): Boolean = runCatching {
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+  private fun headphonesObservation(): Boolean? = runCatching {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
         device.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
@@ -195,14 +284,14 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
       @Suppress("DEPRECATION")
       audio.isWiredHeadsetOn
     }
-  }.getOrDefault(false)
+  }.getOrNull()
 
-  private fun charging(): Boolean {
-    val battery = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return false
+  private fun chargingObservation(): Boolean? {
+    val battery = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       battery.isCharging
     } else {
-      false
+      null
     }
   }
 
@@ -250,10 +339,22 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
     else -> "unavailable"
   }
 
-  private fun hasPermission(permission: String): Boolean = runCatching {
+  private fun hasPermission(permission: String): Boolean {
     if (context is ContextWrapper && context.baseContext == null) return false
-    context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-  }.getOrDefault(false)
+    return context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+  }
+
+  /** Runs a permission check; null means the check itself failed (never a confirmed denial). */
+  private fun checkBoolean(
+    warnings: MutableList<String>,
+    warning: String,
+    block: () -> Boolean
+  ): Boolean? = try {
+    block()
+  } catch (_: Throwable) {
+    warnings += warning
+    null
+  }
 
   private fun <T> safe(
     warnings: MutableList<String>,
@@ -263,5 +364,10 @@ class AndroidContextSnapshotProvider(private val context: Context) : ContextSnap
   ): T = runCatching(block).getOrElse {
     warnings += warning
     fallback
+  }
+
+  private companion object {
+    const val CALENDAR_LOOKAHEAD_MS = 24L * 60 * 60 * 1000
+    const val MAX_CALENDAR_ROWS = 4096
   }
 }

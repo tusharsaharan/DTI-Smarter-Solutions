@@ -3,6 +3,7 @@
  * UI reads only these types, so screens don't change when real services plug in.
  */
 import type { FeatureKey } from '@attune/design-tokens';
+import type { NativeContextEvidence } from '../../modules/attune-native/contextEvidence';
 
 export type PermissionKey =
   | 'notificationAccess'
@@ -47,6 +48,11 @@ export interface ContextSnapshot {
   /** 0 = do not interrupt, 100 = fully available. */
   interruptibility: number;
   reasons: string[];
+  /**
+   * Additive per-signal availability evidence from native. Absent/null when the native build
+   * predates the evidence surface or the payload is malformed; never fabricated on the JS side.
+   */
+  evidence?: NativeContextEvidence | null;
 }
 
 // ── 1 · Priority Inbox ────────────────────────────────────────────────────────
@@ -202,4 +208,21 @@ export interface VolumeSample {
   source?: string;
   confidence?: number | null;
   reason?: string;
+}
+
+/** A saved ringer profile for a recurring local-time window, applied natively on schedule. */
+export interface VolumeProfile {
+  id: string;
+  name: string;
+  /** Target ring volume as a fraction of the device range, 0..1. */
+  targetVolumeFraction: number;
+  enabled: boolean;
+  /** ISO weekdays, Monday=1 … Sunday=7. For overnight windows this is the start day. */
+  weekdays: number[];
+  /** Local minutes after midnight, 0..1439. */
+  startMinute: number;
+  /** Local minutes after midnight, 0..1439. end < start crosses midnight. */
+  endMinute: number;
+  /** Higher wins when several profiles are active; ties break by latest start then id. */
+  priority: number;
 }

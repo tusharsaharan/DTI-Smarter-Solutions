@@ -60,7 +60,7 @@ export const permissionList: PermissionInfo[] = [
   {
     key: 'location',
     title: 'Location',
-    why: 'To recognise places like college or the library. Without it, Wi-Fi names are used instead.',
+    why: 'To recognise the campus you save. A matching saved Wi-Fi network can help when Android provides it.',
     powers: ['focus', 'volume'],
     intent: null,
   },
@@ -94,6 +94,34 @@ export const permissionList: PermissionInfo[] = [
     intent: 'android.settings.INPUT_METHOD_SETTINGS',
   },
 ];
+
+/**
+ * Asks for Android's runtime microphone permission only when the user explicitly turns Ambient
+ * Volume on. After a permanent denial Android stops showing the dialog, so we open Attune's
+ * settings instead of silently failing or asking again on every toggle.
+ */
+export async function requestMicrophone(): Promise<'granted' | 'denied' | 'settings'> {
+  const native = getAttuneNative();
+  const openSettings = async () => {
+    try {
+      if (native && (await native.openSettings('microphone'))) return;
+    } catch {}
+    await Linking.openSettings().catch(() => {});
+  };
+  if (Platform.OS !== 'android') return 'denied';
+  try {
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+    if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+    if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+      await openSettings();
+      return 'settings';
+    }
+    return 'denied';
+  } catch {
+    await openSettings();
+    return 'settings';
+  }
+}
 
 /**
  * Android 13+ shows the real runtime dialog for posting notifications. If the user already chose
@@ -130,6 +158,10 @@ export async function requestPostNotifications(): Promise<'granted' | 'denied' |
 export async function openPermissionSettings(info: PermissionInfo): Promise<void> {
   if (info.key === 'postNotifications') {
     await requestPostNotifications();
+    return;
+  }
+  if (info.key === 'microphone') {
+    await requestMicrophone();
     return;
   }
   try {
