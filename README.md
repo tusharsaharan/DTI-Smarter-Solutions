@@ -1,86 +1,114 @@
-
 # Attune — Same Phone, Just Smarter
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](apps/mobile)
+[![Platform](https://img.shields.io/badge/Platform-Android_14%2B-green.svg)](apps/mobile)
 [![Framework](https://img.shields.io/badge/Framework-Expo%20%7C%20React%20Native%20%7C%20Kotlin-black.svg)](apps/mobile)
+[![On-Device ML](https://img.shields.io/badge/ML-ONNX%20Runtime%20%7C%20MediaPipe-purple.svg)](models)
 [![Federated Learning](https://img.shields.io/badge/FL-FastAPI%20%7C%20Flower-orange.svg)](server/fl)
 
-An installable, on-device Android prototype developed for **Design Thinking & Innovation (DTI)**.
-
-Attune unifies five ambient-intelligence capabilities around one continuous loop:  
-**Sense → Understand → Adapt → Protect → Care**.
-
-Rather than mockups or cloud-dependent demos, Attune is engineered as a real Android system application: reading real hardware and OS signals, performing real system actions, and running privacy-preserving machine learning directly on the device.
+An installable, privacy-preserving, on-device Android prototype developed for **Design Thinking & Innovation (DTI)**.
 
 ---
 
-## The 5 Core Capabilities
+## Why Attune?
 
-| # | Feature | Core Signal | System Action | Privacy Boundary |
-|---|---|---|---|---|
-| **1** | **Priority Inbox** | Notifications (`NotificationListenerService`), sender reply rates, urgency NLP | Suppresses low-value alerts; re-alerts high-urgency messages on a priority channel with native reply routing | Notification bodies and contact graphs never leave the device |
-| **2** | **Attune Keyboard** | Typing patterns, Hinglish / code-switching lexicons | System `InputMethodService` keyboard with on-device n-gram personalization and transliteration | Keystrokes never leave device; optional FL uploads bounded, DP-noised numeric weight deltas only |
-| **3** | **Smart Focus** | Activity Recognition, Calendar, Wi-Fi / geofence place, app foreground usage | Real DND switching (`NotificationManager.setInterruptionFilter` & policy) | Context history stored locally in encrypted storage |
-| **4** | **True Screen Time** | `UsageStatsManager` baseline + front camera duty-cycled gaze tracking | Distinguishes *active attention* from *passive / propped glance* screen time | Camera frames are processed in-memory and discarded; zero frames stored or transmitted |
-| **5** | **Ambient Volume** | Microphone dB sampling & environment acoustic classification | Dynamic ring and notification volume adjustment (`AudioManager`) with hysteresis | Audio buffers exist in-memory for 1 second max; only summary dB and env class are retained |
+Modern smartphones generate constant friction because they treat every moment and every message the same way:
+
+- **Important updates get buried** inside noisy college WhatsApp/Telegram groups.
+- **Keyboards miss Hinglish** and code-switched campus vocabulary unless they upload keystrokes to the cloud.
+- **Static Do Not Disturb** ignores live context (classes, exams, transit, meetings).
+- **Screen-time counters** treat passive/propped screen-on time the same as active visual attention.
+- **Static ring volume** blasts in a quiet library and disappears in a noisy corridor.
+
+**Attune** unifies five ambient-intelligence capabilities around a single continuous loop:
+
+> **Sense -> Understand -> Adapt -> Protect -> Care**
+
+Rather than mockups or cloud-dependent demos, Attune is engineered as a real Android system application: reading real OS and hardware signals, performing real system actions, and running all sensitive inference directly on the device.
+
+---
+
+## The 5 Capabilities & Team Ownership
+
+| # | Capability | Team | Real Android Signal | Real System Action | Privacy Boundary |
+|---|---|---|---|---|---|
+| **1** | **Priority Inbox** | Aman, Prince | `NotificationListenerService`, latest-message English/Hinglish NLP (`distiluse-base-multilingual-cased-v2` ONNX + rules), sender reply history | Holds low-value chatter in a quiet encrypted digest; re-alerts urgent messages on a priority channel with `Reply` / `Mark as read` forwarding | Notification text and contact graphs never leave the phone; stored with Android Keystore AES-256-GCM |
+| **2** | **Attune Keyboard** | Riya, Shreya | Typing patterns, Hinglish / code-switching lexicons | System `InputMethodService` keyboard with on-device n-gram personalization and transliteration | Keystrokes stay on-device; password and opt-out editors blocked (`SecureEditorPolicy`); optional FL syncs clipped, DP-noised deltas only |
+| **3** | **Smart Focus** | Rahul, Yash | Activity recognition, Calendar busy windows, Wi-Fi/place anchors, foreground usage, OCR/ICS timetable import | Real DND switching (`NotificationManager.setInterruptionFilter` & policy) with transaction-safe restore | Context history stored locally in encrypted storage |
+| **4** | **True Screen Time** | Tushar, Rakesh | `UsageStatsManager` baseline + duty-cycled front-camera gaze (MediaPipe Face Landmarker) + motion/proximity fallback | Separates *active attention* from *passive glance* screen time; labels fallbacks honestly as estimates | Camera frames are processed in-memory and discarded immediately; zero frames saved or uploaded |
+| **5** | **Ambient Volume** | Omprakash, Varshith | Microphone dB sampling, acoustic environment classification, scheduled place profiles | Dynamic ring/notification volume adaptation (`AudioManager`) with hysteresis and headphone/ringer-mode guards | Audio buffers exist in-memory for 1 second max; only summary dB and environment class are retained |
 
 ---
 
 ## System Architecture
 
-Attune separates persistent, low-overhead system sensing (written in Kotlin) from the user interface (built with React Native & Expo Modules):
+Attune separates persistent, battery-aware Android sensing (Kotlin) from the editorial user interface (React Native & Expo Modules):
 
-```
-┌────────────────────────────────── Android Platform ──────────────────────────────────┐
-│                                                                                      │
-│   AttuneNotificationListener      AttuneInputMethodService      AndroidAmbientService│
-│   (NotificationListenerService)   (System IME Keyboard)         (AudioRecord / dB)   │
-│                                                                                      │
-│   AndroidUsageStatsSource         CameraAttentionService        ContextSnapshot      │
-│   (UsageStatsManager)             (Front Camera Gaze)           (Activity / Place)   │
-│                                                                                      │
-└──────────────────────────────────────────┬───────────────────────────────────────────┘
-                                           │
-                                           ▼
-┌─────────────────────────── @attune/native (Kotlin Module) ───────────────────────────┐
-│                                                                                      │
-│   • Urgency NLP & Notification Scorer       • Interruptibility Engine (0–100)        │
-│   • Hinglish Token Learner & N-gram Store   • Ambient Volume Decibel Mapper          │
-│   • Attention Classifier & Gaze Logic       • Native History Store & Event Hub       │
-│                                                                                      │
-└──────────────────────────────────────────┬───────────────────────────────────────────┘
-                                           │ Event Emitter & Native Methods
-                                           ▼
-┌──────────────────────────── React Native App (Expo SDK 58) ───────────────────────────┐
-│                                                                                      │
-│   • Today / Live Context Dashboard          • Real-time Native State Sync & Hydration│
-│   • Per-Feature Controls & Timelines        • System Permission & Degradation Flows  │
-│   • Weekly Care & Attention Reports         • Premium Editorial UI & Design Tokens   │
-│                                                                                      │
-└──────────────────────────────────────────────────────────────────────────────────────┘
-                                           ▲
-                                           │ (Optional: Opt-in, at night, on Wi-Fi)
-                                           │ Bounded Numeric Gradients + DP Noise
-                                           ▼
-┌──────────────────────── Federated Learning Server (server/fl) ───────────────────────┐
-│                                                                                      │
-│   • FastAPI + Flower FedAvg aggregation     • DP noise declaration verification      │
-│   • 2-client minimum threshold per round    • Zero text, keystrokes, or raw payloads │
-│                                                                                      │
-└──────────────────────────────────────────────────────────────────────────────────────┘
+```text
++---------------------------------- Android Platform ----------------------------------+
+|                                                                                      |
+|   AttuneNotificationListener      AttuneInputMethodService      AndroidAmbientService|
+|   (NotificationListenerService)   (System IME Keyboard)         (AudioRecord / dB)   |
+|                                                                                      |
+|   AndroidUsageStatsSource         CameraAttentionService        ContextSnapshot      |
+|   (UsageStatsManager)             (Front Camera Gaze)           (Activity / Place)   |
+|                                                                                      |
++------------------------------------------+-------------------------------------------+
+                                           |
+                                           v
++--------------------------- @attune/native (Kotlin Module) ---------------------------+
+|                                                                                      |
+|   - Urgency NLP, ONNX Intent Head & Fusion  - Interruptibility Engine (0-100)        |
+|   - Hinglish Token Learner & Keystore       - Ambient Volume Decibel & Profile Map   |
+|   - Gaze & Attention Classifier             - Encrypted History Store & Event Hub    |
+|                                                                                      |
++------------------------------------------+-------------------------------------------+
+                                           | Event Emitter & Native AsyncFunctions
+                                           v
++---------------------------- React Native App (Expo SDK 58) --------------------------+
+|                                                                                      |
+|   - Today / Live Context Dashboard          - Real-time Native State Sync & Hydration|
+|   - Per-Feature Controls & Explanations     - Permission & Honest Degradation Flows  |
+|   - Weekly Care & Attention Reports         - Shared Design Tokens & Reanimated UI   |
+|                                                                                      |
++------------------------------------------+-------------------------------------------+
+                                           ^
+                                           | (Optional: Opt-in, at night, on Wi-Fi)
+                                           | Clipped Numeric Gradients + DP Noise
+                                           v
++------------------------ Federated Learning Server (server/fl) -----------------------+
+|                                                                                      |
+|   - FastAPI + Flower FedAvg aggregation     - DP noise declaration verification      |
+|   - 2-client minimum threshold per round    - Zero text, keystrokes, or raw payloads |
+|                                                                                      |
++--------------------------------------------------------------------------------------+
 ```
 
 ---
 
-## Privacy & Degradation Guarantees
+## Engineering & Privacy Principles
 
-1. **On-Device Exclusivity**:
-   - Raw notification contents, keystrokes, camera frames, and audio waveforms **never** leave the phone.
-2. **Graceful Permission Degradation**:
-   - If a permission is denied (e.g., Camera or Microphone), the corresponding feature transitions into an honest fallback mode (e.g., True Screen Time uses usage stats; Ambient Volume falls back to scheduled place profiles). The app never crashes and never nags.
-3. **Differential Privacy in Federated Learning**:
-   - Only numeric parameter updates are synced. Clients clip gradients and apply Gaussian differential privacy (DP) noise on-device before any transfer.
+1. **On-Device Exclusivity**: Raw notification bodies, keystrokes, camera frames, and audio waveforms never leave the device.
+2. **Fail-Safe & Honest Abstention**: Uncertain or unverified notifications (e.g., ambiguous replies, bundled unread threads, or missing open-original intents) remain untouched in the source app rather than risking a missed message.
+3. **Graceful Permission Degradation**: Denying Camera, Microphone, Usage Access, or Notification Access transitions the affected feature into an honest, clearly labeled fallback mode — never crashing and never nagging.
+4. **Encrypted Local Persistence**: Held/priority notifications and learned keyboard tokens are encrypted at rest with Android Keystore (`AES/GCM/NoPadding`) and expire automatically.
+
+---
+
+## Verified Testing & Quality Evidence
+
+Attune is verified across four automated layers on macOS + Android 15 (`attune_api35` emulator):
+
+| Verification Layer | Scope | Command | Observed Result |
+|---|---|---|---|
+| **TypeScript, Lint & Emoji Guard** | Strict TS, ESLint, 27 Vitest suites across all features | `cd apps/mobile && npm run typecheck && npm test && npm run lint` | **190 / 190 tests passed** (362 files emoji-clean) |
+| **Kotlin JVM Unit Tests** | 57 test classes across all 5 native modules (`notification`, `keyboard`, `focus`, `dnd`, `context`, `attention`, `ambient`, `history`) | `cd apps/mobile/android && ./gradlew :attune-native:testDebugUnitTest` | **628 / 628 tests passed** (0 failed, 0 skipped) |
+| **Android Instrumented Tests (`androidTest`)** | Real Android 15 OS: ONNX CPU inference, Keystore AES-GCM, `REPOST_ATTUNE`, `RemoteInput` & `Mark as read` forwarding, channels, Focus/Attention/Ambient fallbacks | `cd apps/mobile/android && ./gradlew :attune-native:connectedDebugAndroidTest` | **10 / 10 tests passed** |
+| **Emulator E2E (`adb` + `dumpsys`)** | Live `NotificationListenerService`, digest holding, `KEEP_ORIGINAL`, `am kill` restart recovery, Doze + `rare` standby bucket | `./apps/mobile/modules/attune-native/android/scripts/notify-emulator-e2e.sh` | **9 / 9 checks passed** |
+| **Unified All-Features Runner** | Runs all automated layers sequentially | `./scripts/test-all.sh` | Automated end-to-end verification |
+| **Federated Learning Server** | API security, FedAvg aggregation, DP verification | `cd server/fl && pytest` | Pytest suite included in `server/fl/tests` |
+
+*(Physical-phone hardware checks — live front-camera gaze, live room microphone dB, and third-party WhatsApp/Telegram/Gmail `RemoteInput` actions — are documented in [PRIORITY_INBOX_DEVICE_TESTS.md](apps/mobile/modules/attune-native/android/PRIORITY_INBOX_DEVICE_TESTS.md).)*
 
 ---
 
@@ -91,25 +119,26 @@ Attune separates persistent, low-overhead system sensing (written in Kotlin) fro
 ├── apps/
 │   └── mobile/                       # Expo (React Native) Android app
 │       ├── modules/attune-native/    # Local Kotlin Expo module (services, IME, listeners)
-│       │   ├── android/              # Native Kotlin source and AndroidManifest
-│       │   └── src/test/             # Native Kotlin JUnit tests
+│       │   ├── android/src/main/     # Native Kotlin source, assets, AndroidManifest
+│       │   ├── android/src/test/     # Kotlin JVM unit tests (57 classes)
+│       │   └── android/src/androidTest/ # Android instrumented tests
 │       ├── src/
-│       │   ├── app/                  # Expo Router file-based screens (tabs, features)
-│       │   ├── components/           # UI components, cards, charts, heroes
+│       │   ├── app/                  # Expo Router screens (tabs, onboarding, 5 features)
+│       │   ├── components/           # Shared editorial UI cards, charts, heroes
+│       │   ├── features/             # Feature helpers (e.g., Hinglish heuristic)
 │       │   ├── state/                # Native contract bridges, hydration, action hooks
 │       │   └── theme/                # Design tokens, color palettes, spacing
-│       └── vitest.config.ts          # Vitest suite for native contracts
+│       └── vitest.config.ts          # Vitest suite for native contracts & UI logic
+├── models/                           # On-device ONNX notification model & attention evaluation
 ├── packages/
 │   └── design-tokens/                # Shared design tokens (typography, colors, motion)
+├── presentation/                     # DTI report LaTeX source, diagrams, and design docs
+├── scripts/                          # Unified test runners (test-all.sh, test-priority-inbox.sh)
 ├── server/
 │   └── fl/                           # Federated Learning server (FastAPI + Flower + Docker)
-│       ├── src/attune_fl/            # FedAvg aggregation logic and endpoints
-│       └── tests/                    # Pytest test suite for FL engine
-├── legacy/
-│   └── web/                          # Legacy Next.js web application (gaze algorithm source)
+├── AGENTS.md                         # Engineering principles and definition of done
 ├── CREDITS.md                        # Third-party foundations and license attributions
-├── AGENTS.md                         # Project engineering principles and execution rules
-└── PLAN.md                           # Detailed product architecture and implementation plan
+└── dti-report.pdf                    # Compiled DTI project report
 ```
 
 ---
@@ -118,85 +147,60 @@ Attune separates persistent, low-overhead system sensing (written in Kotlin) fro
 
 ### Prerequisites
 
-- **Git LFS**: required for the bundled notification encoder; run `git lfs install` and `git lfs pull` after cloning
+- **Git LFS**: required for the bundled ONNX notification encoder (`git lfs install && git lfs pull`)
 - **Node.js**: `v20.x` or higher
 - **Android Studio & SDK**: Android 14+ (API 34/35) with `ANDROID_HOME` configured
 - **Java**: JDK 17
-- **Python**: `3.11+` (for testing the FL server)
+- **Python**: `3.11+` (for `server/fl` and model evaluation scripts)
 
----
-
-### 1. Mobile App Setup (`apps/mobile`)
+### 1. Mobile App & Native Tests (`apps/mobile`)
 
 ```bash
-# Navigate to mobile directory
 cd apps/mobile
-
-# Install dependencies
 npm install
 
-# Run static checks and tests
-npm run typecheck
-npm test
-npm run lint
+# Run TypeScript, Vitest, emoji check, and lint
+npm run typecheck && npm test && npm run lint
 
-# Generate native Android project files with local modules
-npx expo prebuild --clean --platform android --no-install
-
-# Launch on connected Android device or emulator
-npm run android
-```
-
-#### Verifying Native Module Autolinking
-Before building, ensure the local Kotlin module is detected by Expo:
-```bash
+# Verify native module autolinking
 npx expo-modules-autolinking resolve --platform android --json modules
+
+# Build and launch on a connected Android device or emulator
+npm run android
+
+# Or build a standalone arm64-v8a release APK for physical-device testing
+cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
-The output should list `@attune/native` and `app.attune.attunenative.AttuneNativeModule`.
 
----
-
-### 2. Federated Learning Server (`server/fl`)
-
-The server aggregates numeric keyboard model updates using Federated Averaging (FedAvg):
+### 2. Unified Test Runners (Repo Root)
 
 ```bash
-# Navigate to FL server directory
+# Run all 5 features (TS + Kotlin JVM + Android instrumented + E2E + FL)
+./scripts/test-all.sh
+
+# Run Priority Inbox checks only
+./scripts/test-priority-inbox.sh
+```
+
+### 3. Federated Learning Server (`server/fl`)
+
+```bash
 cd server/fl
-
-# Create and activate virtual environment
 python -m venv .venv
-source .venv/bin/activate  # Or on Windows: .venv\Scripts\Activate.ps1
-
-# Install requirements
+source .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt -r requirements-dev.txt
-
-# Run test suite
 pytest
-
-# Start the server locally
 uvicorn attune_fl.api:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Or deploy using Docker Compose:
+Or with Docker Compose:
+
 ```bash
 docker-compose up --build
 ```
 
 ---
 
-## Testing & Verification
-
-The project includes unit test coverage across all major boundaries:
-
-| Layer | Framework | Command | Coverage |
-|---|---|---|---|
-| **TypeScript Native Contract** | Vitest | `npm test` (in `apps/mobile`) | Native contract schemas, fallback handling, serialization |
-| **Native Android / Kotlin** | JUnit 4 / Mockito | Gradle `testDebugUnitTest` | Ambient volume, attention classifier, DND policy, notification ranking |
-| **Federated Learning Server** | Pytest | `pytest` (in `server/fl`) | API security, FedAvg aggregation, client thresholds, DP verification |
-
----
-
 ## Credits & Attributions
 
-Attune builds upon open-source foundations and system platform APIs. Detailed licensing boundaries and attributions can be found in [CREDITS.md](CREDITS.md).
+Attune builds upon open-source foundations and Android platform APIs. Detailed licensing boundaries and attributions are documented in [CREDITS.md](CREDITS.md).
