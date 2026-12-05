@@ -14,7 +14,6 @@ internal object TimetableGridParser {
   private data class Day(val cell: TimetableTextCell, val day: Int)
   private data class Slot(val cell: TimetableTextCell, val range: Pair<Int, Int>)
   private val breakLabel = Regex("(?i)\\b(cancelled|canceled|holiday|no class|free|break|l\\s*u\\s*n\\s*c\\s*h)\\b")
-
   fun parse(input: List<TimetableTextCell>): TimetableParseResult {
     if (input.size > 1500) return TimetableParser.result(emptyList(), listOf("OCR table has too many regions; use a cropped page."))
     val cells = input.filter { it.text.isNotBlank() && it.text.length <= 1024 && it.left >= 0 && it.top >= 0 && it.right > it.left && it.bottom > it.top }
