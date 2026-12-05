@@ -1,63 +1,106 @@
-# Design Context Brief for Canva (Point 5: Design & Supporting Files)
+# ChatGPT + Canva Plugin Prompt for Point 5 (Design & Supporting Files)
 
-Use this context to generate wireframes, mobile UI mockups, mind maps, and supporting design visuals for **Attune** in Canva.
-
----
-
-## 1. Brand & Visual Identity
-
-- **Product Name:** Attune
-- **Tagline:** "Same Phone, Just Smarter"
-- **Core Loop:** Sense -> Understand -> Adapt -> Protect -> Care
-- **Visual Style:** Calm, editorial, quietly confident, generous whitespace, clean cards, crisp rounded corners, no clutter, no 3D decoration, and no emojis (use clean line icons only).
-- **Color Palette:**
-  - **Canvas Background:** `#FBFAF7` (warm off-white)
-  - **Card Surface:** `#F2F1EC` / `#E7E6E2`
-  - **Primary Text / Ink:** `#173733` (deep forest green-slate)
-  - **Secondary Text:** `#4F6460`
-  - **Primary Accent (Sage):** `#A9C58F` (soft) / `#49613C` (deep)
-  - **Alert / Warning:** `#9C433A`
-- **Typography:** Clean modern sans-serif (e.g., Inter / Inter Tight) for headings and body; monospace numerals for live stats, percentages, and timers.
+Copy and paste everything below into ChatGPT (with the Canva plugin enabled) to generate all required **wireframes, mobile prototype screens, mind maps, and supporting design files** for **Attune**.
 
 ---
 
-## 2. Product Overview
+## Prompt to Paste into ChatGPT
 
-**Problem:** Smartphones already have rich signals (notification senders, typing patterns, calendar/activity state, front-camera gaze, and ambient microphone levels), but they treat every person and moment with fixed, one-size-fits-all rules.
-
-**Solution:** An on-device Android companion that adapts quietly in the background without uploading raw messages, keystrokes, camera frames, or audio.
-
-**Team (10 Members):** Aman, Prince, Riya, Shreya, Rahul, Yash, Tushar, Rakesh, Omprakash, Varshith.
-
----
-
-## 3. The 5 Core Features & User Personas
-
-1. **Priority Inbox** *(Aman, Prince — Persona: Varun, student missing exam updates in muted chats)*
-   - **What it does:** Ranks incoming messages on-device using English/Hinglish understanding and reply history. Holds low-value noise in a quiet digest and re-alerts urgent messages (exams, deadlines, venue changes, cancellations) with Reply, Open, and Mark-as-Read actions. Uncertain messages stay untouched in the original app.
-2. **Attune Keyboard** *(Riya, Shreya — Persona: Aryan, bilingual student texting in Hinglish)*
-   - **What it does:** A system keyboard that learns Hinglish and code-switching patterns on-device so words are not mangled by English autocorrect. Supports opt-in, differentially private Federated Learning (no raw text uploaded).
-3. **Smart Focus** *(Rahul, Yash — Persona: Lakshya, missing urgent family calls on fixed DND)*
-   - **What it does:** Learns from a user-reviewed timetable and live phone context, then shows a 60-second cancellable warning before switching real Do Not Disturb. Never overrides manual DND.
-4. **True Screen Time** *(Tushar, Rakesh — Persona: Vivek, feeling guilty over inaccurate screen-time totals)*
-   - **What it does:** Separates active *Attended* screen time from brief *Glances* and *Passive* use (propped-up media or navigation) using duty-cycled front-camera gaze (with an automatic, honestly labelled motion-sensor fallback when camera access is denied).
-5. **Ambient Volume** *(Omprakash, Varshith — Persona: Shivam, phone ringing loudly in a library / quietly on a train)*
-   - **What it does:** Samples 1-second ambient sound windows to adjust ring and notification volume smoothly between quiet and loud environments while discarding raw audio immediately.
-
----
-
-## 4. Requested Canva Deliverables (Point 5)
-
-Please generate clean, exportable Canva designs matching the `#FBFAF7` / `#173733` / `#A9C58F` palette:
-
-1. **Mobile App Wireframes & High-Fidelity Screen Mockups (Android Portrait 9:16):**
-   - **Screen 1 — Onboarding:** "Same phone, just a bit smarter" + 5-step loop (Sense, Understand, Adapt, Protect, Care).
-   - **Screen 2 — Today Dashboard:** Live context status card + 5 clean feature tiles showing real-time state.
-   - **Screen 3 — Priority Inbox:** Toggle, health status card, *Priority now* message card (with Reply / Open / Mark Read), *Held for later* grouped summary, and Privacy card.
-   - **Screen 4 — Smart Focus:** Reviewed timetable summary, 60-second cancellable DND warning banner, and manual override controls.
-   - **Screen 5 — True Screen Time & Ambient Volume:** Attended vs. Glance vs. Passive breakdown ring/bar + Ambient decibel & environment profile card.
-   - **Screen 6 — Weekly Care Report:** Calm, guilt-free weekly summary of interruptions prevented, keystrokes saved, and real attention time.
-2. **Visual Mind Map (Landscape 16:9):**
-   - Central node **Attune** branching into the 5 features, each showing **Signal -> Intelligence -> Action -> Privacy**.
-3. **5-Stage Design Thinking Infographic (Landscape 16:9):**
-   - **1. Empathize** (6 Personas) -> **2. Define** (Root Cause & Principles) -> **3. Ideate** (5 Features & Fallbacks) -> **4. Prototype** (Android + On-Device AI) -> **5. Test** (Model Evals, Unit Tests & Device Checks).
+> **Role & Goal:**  
+> You are a senior product designer using the Canva plugin. Create a complete, cohesive set of **Design & Supporting Files** for our Android Design Thinking project **Attune ("Same Phone, Just Smarter")**.  
+>
+> **Strict Visual & Brand Rules:**  
+> - **Aesthetic:** Calm, editorial, flagship minimal (inspired by Nothing OS, Linear, and Oura). Generous whitespace, rounded cards, subtle 1px borders, clean line icons only. **NO emojis, NO 3D illustrations, NO neon gradients, NO clutter.**  
+> - **Color Palette:**  
+>   - Background: `#FBFAF7` (warm off-white)  
+>   - Card Surface: `#F2F1EC` and `#E7E6E2`  
+>   - Primary Text / Ink: `#173733` (deep forest slate)  
+>   - Secondary Text: `#4F6460`  
+>   - Primary Accent (Sage): `#A9C58F` (soft) and `#49613C` (deep)  
+>   - Alert / Warning Accent: `#9C433A`  
+>   - Border: `#C9CEC2`  
+> - **Typography:** Clean geometric sans-serif (Inter / Inter Tight) for headings and UI labels; monospace for numbers, percentages, and countdowns.  
+>
+> **Core Concept to Visualize:**  
+> Smartphones already have sensors and signals, but apply rigid, one-size-fits-all rules. **Attune** unifies 5 on-device Android capabilities around one loop: **Sense -> Understand -> Adapt -> Protect -> Care**. Raw messages, keystrokes, camera frames, and audio never leave the phone.  
+>
+> ---
+>
+> ### Deliverable Set A: Mobile App Wireframes & Prototype Screens (Canva Mobile / Portrait 1080x1920 or 9:16)
+> Please generate **6 clean Android prototype screens** using the exact layout and copy below:
+>
+> 1. **Screen 1 — Onboarding & Value Loop**  
+>    - Top eyebrow: `ATTUNE` + minimal infinity-loop line icon.  
+>    - Headline: `Same phone, just a bit smarter.`  
+>    - Numbered vertical list (`01` to `05`): `Sense`, `Understand`, `Adapt`, `Protect`, `Care`.  
+>    - Bottom controls: `Skip` text link on left, dark pill CTA button `Continue ->` (`#173733` fill, `#FBFAF7` text) on right.
+>
+> 2. **Screen 2 — Today Dashboard (Live Context Hub)**  
+>    - Top status card: `In class · Still · Campus Wi-Fi` with subtext `Only urgent updates get through` and a live sage status pill `Active`.  
+>    - Below it, **5 clean feature tiles** stacked or in a 2-column editorial grid:  
+>      - **Priority Inbox:** `2 priority · 14 held`  
+>      - **Attune Keyboard:** `Hinglish active · On-device`  
+>      - **Smart Focus:** `Next slot 2:00 PM · Auto DND`  
+>      - **True Screen Time:** `1h 52m attended · 3h 10m screen on`  
+>      - **Ambient Volume:** `42 dB · Quiet library`  
+>    - Bottom tab bar: `Today`, `Week`, `You`.
+>
+> 3. **Screen 3 — Priority Inbox (Idea 1: Aman & Prince)**  
+>    - Header: `IDEA 01` / `Priority Inbox` / `The one message that matters, never buried again.`  
+>    - Toggle row: `Enabled` with sage switch ON and status pill `On-device model active`.  
+>    - Section `Priority now`:  
+>      - Message Card: `WhatsApp · CSE-A Group · 2m ago`  
+>      - Body: `"Exam hall changed to B-204, reporting 9:45 sharp."`  
+>      - Reason chip: `Schedule & venue change`  
+>      - Action pills: `Reply`, `Open`, `Mark read`  
+>    - Section `Held for later`: Grouped accordion row `WhatsApp · 12 held` (collapsed) + `Promotions · 4 held`.  
+>    - Bottom `Privacy` card: `Senses notification text on-device · Encrypted in Android Keystore (7-day expiry) · Never uploaded` + `Delete all notification data` button.
+>
+> 4. **Screen 4 — Attune Keyboard & Smart Focus (Ideas 2 & 3: Riya, Shreya, Rahul, Yash)**  
+>    - Split or two-card prototype view:  
+>      - **Top Card (Attune Keyboard):** Mock chat input `"Kal ki class B-204 mein hai"` with Hinglish suggestion strip `[mein | main | me]` and badge `Keystrokes stay on-device · Opt-in DP Federated Learning`.  
+>      - **Bottom Card (Smart Focus):** Reviewed timetable slot `DBMS Lecture · 2:00 - 3:00 PM` + prominent cancellable banner `Smart Focus starting in 48s` with `Skip` button (`#9C433A` outline) and subtext `Manual DND is always preserved`.
+>
+> 5. **Screen 5 — True Screen Time & Ambient Volume (Ideas 4 & 5: Tushar, Rakesh, Omprakash, Varshith)**  
+>    - **Top Card (True Screen Time):** Circular ring gauge showing `1h 52m Attended` vs `44m Glance` vs `34m Passive` (`3h 10m total screen-on`). Honest source pill: `2 Hz Camera Gaze` (with fallback note `Motion estimate used if camera denied`).  
+>    - **Bottom Card (Ambient Volume):** Horizontal decibel meter `42 dB · Quiet Library` -> Ring volume set to `25%` (with min/max range sliders and `1s audio discarded immediately` privacy note).
+>
+> 6. **Screen 6 — Weekly Care Report**  
+>    - Calm, guilt-free summary card:  
+>      - `38 noisy alerts held quietly`  
+>      - `142 Hinglish corrections avoided`  
+>      - `4h 15m true attended focus`  
+>      - `11 automatic volume adaptations`  
+>    - Footer note: `All learning stayed on your phone. Reset or delete anytime.`
+>
+> ---
+>
+> ### Deliverable Set B: Mind Maps & Design Thinking Supporting Visuals (Canva Presentation / Whiteboard 1920x1080 or 16:9)
+> Please generate **3 clean landscape diagrams** using the same `#FBFAF7` / `#173733` / `#A9C58F` palette:
+>
+> 1. **Diagram 1 — Divergent Brainstorming Board (`Ideas We Explored`)**  
+>    - Top cluster (5 highlighted sage cards — selected scope): `1. Group-Chat Ranking`, `2. Hinglish Autocorrect`, `3. Context-Aware DND`, `4. True Screen Time`, `5. Ambient-Adaptive Volume`.  
+>    - Bottom cluster (9 muted neutral cards — alternate directions explored): `Smart Campus`, `Fairer Education`, `Auditable Exam System`, `Laws That Work`, `Legal Access`, `Color-Blind Accessibility`, `Family Attention`, `Convenience Debt`, `Multi-Generational Home`.  
+>    - Center bridge callout: `Why this 5-feature cluster? Same user, same Android handset, repeatable college routine.`
+>
+> 2. **Diagram 2 — Attune Capability Mind Map**  
+>    - Center node: `ATTUNE: Same Phone, Just Smarter (On-Device Android, No Raw Data Uploads)`.  
+>    - 5 branches with owner names and 4 sub-bullets each (`Signal`, `Model`, `Action`, `Protect`):  
+>      - `1. Priority Inbox (Aman & Prince)` -> Notification access | Hinglish NLP + ONNX intent head | Priority alerts + Held digest | Encrypted inbox + uncertain stays put.  
+>      - `2. Attune Keyboard (Riya & Shreya)` -> System keyboard | Hinglish lexicon + phrase learner | Bilingual suggestions | Keystrokes local + DP-noised FedAvg.  
+>      - `3. Smart Focus (Rahul & Yash)` -> Reviewed timetable + calendar | CPU gradient boosting | 60s cancellable warning -> DND | Encrypted ledger + manual DND preserved.  
+>      - `4. True Screen Time (Tushar & Rakesh)` -> Usage stats + 2 Hz front camera | Gaze + eyelid/head pose + 5-pt calibration | Attended vs Glance vs Passive | Frames discarded + motion fallback.  
+>      - `5. Ambient Volume (Omprakash & Varshith)` -> 1s mic window + headphones | Calibrated dB + acoustic class | Ring/notify hysteresis | 1s audio discarded + place fallback.
+>
+> 3. **Diagram 3 — Five Stages of Design Thinking Flow**  
+>    - Horizontal 5-step process with iterative feedback arrow from Step 5 back to Step 1:  
+>      - `1. Empathize` (Suyash + 5 personas: Varun, Aryan, Lakshya, Vivek, Shivam)  
+>      - `2. Define` (Static rules vs shifting context; Sense -> Understand -> Adapt -> Protect -> Care)  
+>      - `3. Ideate` (14 directions narrowed to 5 capabilities + honest fallbacks)  
+>      - `4. Prototype` (Android app + always-on native services + on-device ML + optional FL server)  
+>      - `5. Test` (Model evals, 540 Kotlin JUnit + 113 TypeScript tests, Android 15 emulator & device checklists)
+>
+> ---
+>
+> **Output Instructions for ChatGPT:**  
+> Generate these in Canva as clean, editable designs (share the Canva links/previews so I can export PNG/PDFs and include the Canva links in my submission folder for Point 5). Keep text concise, legible, and properly aligned with zero overlapping boxes.

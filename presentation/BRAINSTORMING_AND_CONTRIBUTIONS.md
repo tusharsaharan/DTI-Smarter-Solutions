@@ -33,11 +33,11 @@ To transform five separate ideas into one coherent product, we established stric
 
 ### 2.1 High-Level Capability Map
 
-![Attune Product and Capability Mind Map](diagrams/attune-mind-map.png)
+![Attune Product and Capability Mind Map](images/attune-mind-map.png)
 
 ### 2.2 Cross-Feature Architecture & Fallback Map
 
-![Attune Cross-Feature Architecture and Fallback Flow](diagrams/attune-context-architecture.png)
+![Attune Cross-Feature Architecture and Fallback Flow](images/attune-context-architecture.png)
 
 ---
 
