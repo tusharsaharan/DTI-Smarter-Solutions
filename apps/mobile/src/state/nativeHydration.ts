@@ -340,11 +340,16 @@ function applyNativeState(
         const keyboard = asMap(snapshot.keyboard);
         if (Object.keys(keyboard).length === 0) return state.keyboard;
         const federated = asMap(keyboard.federated);
+        const languageMix = asMap(keyboard.languageMix);
         return {
           wordsLearned: asNumber(keyboard.wordsLearned) ?? 0,
-          correctionsAvoided: asNumber(keyboard.correctionsAvoided) ?? 0,
+          correctionsAvoided: asNumber(keyboard.correctionsAvoided) ?? asNumber(keyboard.suggestionsAccepted) ?? 0,
           keystrokesSaved: asNumber(keyboard.keystrokesSaved) ?? 0,
-          languageMix: { english: 0, hinglish: 0, other: 0 },
+          languageMix: {
+            english: asNumber(languageMix.english) ?? 0,
+            hinglish: asNumber(languageMix.hinglish) ?? 0,
+            other: asNumber(languageMix.other) ?? 0,
+          },
           federated: {
             joined: asBoolean(federated.joined) ?? false,
             rounds: asNumber(federated.rounds) ?? 0,
