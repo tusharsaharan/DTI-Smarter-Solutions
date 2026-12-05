@@ -468,7 +468,9 @@ function MessageCard({
         {n.canReply && (
           <SmallButton label="Reply" icon={<Reply size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={() => setReplying((v) => !v)} />
         )}
-        <SmallButton label="Mark read" icon={<CheckCheck size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={onMarkRead} />
+        {n.canMarkRead && (
+          <SmallButton label="Mark read" icon={<CheckCheck size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={onMarkRead} />
+        )}
         <PressableScale onPress={onDelete} accessibilityLabel="Delete from Attune" hitSlop={8} style={{ height: 34, justifyContent: 'center', paddingHorizontal: space[2] }}>
           <Trash size={16} color={c.textTertiary} strokeWidth={1.9} />
         </PressableScale>
