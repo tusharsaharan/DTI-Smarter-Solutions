@@ -97,6 +97,10 @@ class FocusRuntime private constructor(private val context: Context) {
     }
   }
 
+  internal fun ambientScheduleAndPlace() = synchronized(LOCK) {
+    Triple(state.schedule, state.place, placeChange)
+  }
+
   fun status(readContextWhenDisabled: Boolean = false): Map<String, Any?> = synchronized(LOCK) {
     evaluateLocked()
     statusMap(if (readContextWhenDisabled && !state.enabled) freshContext() else latestContext)

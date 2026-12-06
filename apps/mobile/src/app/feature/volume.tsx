@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { View, useWindowDimensions } from 'react-native';
+import { Platform, View, useWindowDimensions } from 'react-native';
 import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
 import { Headphones, Minus, Mic, MicOff, Plus, Volume2 } from 'lucide-react-native';
+import { router } from 'expo-router';
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
 import { AmbientProfiles } from '@/components/AmbientProfiles';
 import { useAttune } from '@/state/store';
-import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
+import { openPermissionSettings, permissionList, requestPostNotifications } from '@/state/permissionInfo';
 import { haptic } from '@/lib/haptics';
 import { percent } from '@/lib/format';
 import type { NoiseEnvironment } from '@/state/types';
@@ -24,10 +25,20 @@ const ENV_LABEL: Record<NoiseEnvironment, string> = {
 
 const DB_LO = 30;
 const DB_HI = 90;
+const QUIET_LEVEL = 38;
+const LOUD_LEVEL = 78;
 const mic = permissionList.find((p) => p.key === 'microphone')!;
 
 function ambientStatus(sample: { reason?: string; confidence?: number | null; source?: string }) {
   const reason = sample.reason ?? '';
+  if (reason.includes('volume_warning_unavailable')) return 'Ringer held because the warning could not be shown.';
+  if (reason.includes('volume_reduction_stopped')) return 'Ringer reduction cancelled.';
+  if (reason.includes('context_volume_reduced')) return 'Ringer lowered for your timetable or saved place.';
+  if (reason.includes('context_ringer_held')) return 'Ringer held during class or near your saved place.';
+  if (reason.includes('microphone_clipping') || reason.includes('microphone_signal_flat')) return 'Microphone reading unavailable. Ringer held.';
+  if (reason.includes('background_unobservable')) return 'Background obscured by speech. Ringer held.';
+  if (reason.includes('protected_context_speech')) return 'Speech detected in a protected context. Ringer held.';
+  if (reason.includes('awaiting_noise_confirmation')) return 'Checking whether the noise change persists.';
   const voiceMasked = reason.includes('speech_masked') || reason.includes('protected_context_speech');
   const confidence = typeof sample.confidence === 'number' ? ` · ${Math.round(sample.confidence * 100)}% evidence confidence` : '';
   if (voiceMasked) return `Speech detected · using the non-speech background floor${confidence}`;
@@ -42,6 +53,7 @@ export default function VolumeScreen() {
   const { width } = useWindowDimensions();
   const samples = useAttune((s) => s.volume);
   const micStatus = useAttune((s) => s.permissions.microphone);
+  const notificationStatus = useAttune((s) => s.permissions.postNotifications);
   const [minVol, setMinVol] = useState(0.15);
   const [maxVol, setMaxVol] = useState(0.9);
   const [leaveHeadphones, setLeaveHeadphones] = useState(true);
@@ -69,6 +81,8 @@ export default function VolumeScreen() {
   };
 
   const last = samples.length ? samples[samples.length - 1] : null;
+  const lastLevel = last && !last.reason?.includes('background_unobservable') ? last.db : null;
+  const readableSamples = samples.filter((sample) => !sample.reason?.includes('background_unobservable'));
   const inner = Math.min(width, layout.maxContent + layout.gutter * 2) - layout.gutter * 2 - layout.cardPadding * 2 - control.hairline * 2;
 
   return (
@@ -79,21 +93,21 @@ export default function VolumeScreen() {
       bottomInset={space[4]}
       hero={
         <FeatureHero feature="volume" onGrant={() => openPermissionSettings(mic)}>
-          <View style={{ marginTop: space[4], gap: space[2] }} accessible accessibilityLabel={last ? `${last.db} decibels, ${ENV_LABEL[last.environment]}` : 'No noise reading yet'}>
+          <View style={{ marginTop: space[4], gap: space[2] }}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
               <Text
                 variant="statLarge"
                 tabular
-                color={last ? accent.text : c.textTertiary}
+                color={lastLevel !== null ? accent.text : c.textTertiary}
               >
-                {last ? Math.round(last.db) : '--'}
+                {lastLevel !== null ? Math.round(lastLevel) : '--'}
               </Text>
               <Text variant="bodyMedium" tone="tertiary">
-                dB
+                Relative noise level
               </Text>
             </View>
             <Text variant="bodyMedium" tone="secondary">
-              {last ? `${ENV_LABEL[last.environment]} · ringer ${percent(last.ringVolume)}` : 'No noise reading yet'}
+              {lastLevel !== null && last ? `${ENV_LABEL[last.environment]} · ringer ${percent(last.ringVolume)}` : last ? `Ringer ${percent(last.ringVolume)}` : 'No noise reading yet'}
             </Text>
             <Text variant="caption" tone="tertiary" style={{ marginTop: space[1] }}>
               {last ? ambientStatus(last) : 'One-second samples. Raw audio is never saved.'}
@@ -118,15 +132,29 @@ export default function VolumeScreen() {
         </Reveal>
       )}
 
+      {Platform.OS === 'android' && (
+        <Card>
+          <Text variant="title3">Class time and saved place</Text>
+          <Text variant="callout" tone="secondary" style={{ marginVertical: space[2] }}>
+            Ambient Volume uses your reviewed timetable and saved place from Smart Focus. A notification gives you five seconds to tap Stop before the ringer is lowered.
+          </Text>
+          <Row title="Manage timetable and saved place" onPress={() => router.push('/feature/focus')} last={notificationStatus === 'granted'} />
+          {notificationStatus !== 'granted' && (
+            <Row title="Allow warning notifications" subtitle="Required before automatic class or place reductions"
+              onPress={() => void requestPostNotifications()} last />
+          )}
+        </Card>
+      )}
+
       <SectionHeader title="Noise and ringer" />
       <Reveal index={2}>
         <Card>
-          {samples.length > 1 ? (
+          {Platform.OS !== 'web' && readableSamples.length > 1 ? (
             <View accessible accessibilityLabel="Noise level over time with the ringer volume line">
               <View style={{ width: inner, height: 120 }}>
-                <Sparkline data={samples.map((s) => s.db)} width={inner} height={120} color={c.chart.primary} min={DB_LO} max={DB_HI} />
+                <Sparkline data={readableSamples.map((s) => s.db)} width={inner} height={120} color={c.chart.primary} min={DB_LO} max={DB_HI} />
                 <View style={{ position: 'absolute' }}>
-                  <Sparkline data={samples.map((s) => s.ringVolume)} width={inner} height={120} color={c.chart.secondary} min={0} max={1} fill={false} strokeWidth={control.chart.secondaryStroke} />
+                  <Sparkline data={readableSamples.map((s) => s.ringVolume)} width={inner} height={120} color={c.chart.secondary} min={0} max={1} fill={false} strokeWidth={control.chart.secondaryStroke} />
                 </View>
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4], marginTop: space[3] }}>
@@ -146,7 +174,13 @@ export default function VolumeScreen() {
       <SectionHeader title="Noise to volume" />
       <Reveal index={3}>
         <Card>
-          <CurveView width={inner} min={minVol} max={maxVol} now={last?.db ?? null} color={c.chart.primary} />
+          {Platform.OS === 'web' ? (
+            <Text variant="callout" tone="secondary">
+              Ringer range: {percent(minVol)} in quieter settings to {percent(maxVol)} in louder settings. Live sensing and ringer changes require the Android app.
+            </Text>
+          ) : (
+            <CurveView width={inner} min={minVol} max={maxVol} now={lastLevel} color={c.chart.primary} />
+          )}
 
         </Card>
       </Reveal>
@@ -176,8 +210,8 @@ export default function VolumeScreen() {
 
       <Reveal index={7}>
         <PrivacyCard
-          senses="Room loudness, one second at a time, and a label like quiet or street."
-          stays="Audio lives in memory for one second. Only the background dB, label, confidence and decision reason stay on this phone."
+          senses="Room loudness, reviewed class times and whether you are near your saved place."
+          stays="Relative noise, environment estimates and decision reasons stay on this phone. Volume history does not store coordinates or class titles."
           never="Recordings, transcripts, voiceprints, speaker identity or anything anyone said."
         />
       </Reveal>
@@ -224,18 +258,13 @@ function Stepper({ label, value, lo, hi, onChange, color }: { label: string; val
   );
 }
 
-const smooth = (t: number) => {
-  const x = Math.min(1, Math.max(0, t));
-  return x * x * (3 - 2 * x);
-};
-
 function CurveView({ width, min, max, now, color }: { width: number; min: number; max: number; now: number | null; color: string }) {
   const { c } = useTheme();
   const H = control.chart.curve.height;
   const pad = control.chart.curve.padding;
   const X = (db: number) => pad + ((db - DB_LO) / (DB_HI - DB_LO)) * (width - pad * 2);
   const Y = (v: number) => H - pad - v * (H - pad * 2);
-  const vol = (db: number) => min + (max - min) * smooth((db - 40) / 30);
+  const vol = (db: number) => min + (max - min) * Math.min(1, Math.max(0, (db - QUIET_LEVEL) / (LOUD_LEVEL - QUIET_LEVEL)));
 
   const path = useMemo(() => {
     const p = Skia.PathBuilder.Make();
@@ -262,11 +291,11 @@ function CurveView({ width, min, max, now, color }: { width: number; min: number
       </Canvas>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text variant="caption" tone="tertiary">
-          {DB_LO} dB · quiet
+          Lower noise
         </Text>
         <Volume2 size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
         <Text variant="caption" tone="tertiary">
-          {DB_HI} dB · loud
+          Higher noise
         </Text>
       </View>
     </View>

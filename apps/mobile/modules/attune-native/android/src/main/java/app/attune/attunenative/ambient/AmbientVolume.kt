@@ -61,10 +61,28 @@ object AmbientVolumePolicy {
     measured: AmbientVolumeDecision,
     classification: AmbientClassification,
     currentVolume: Int
-  ): AmbientVolumeDecision = if (classification.speechDetected && classification.protectedContext) {
+  ): AmbientVolumeDecision = if (!classification.backgroundObservable) {
+    measured.copy(targetVolume = currentVolume, changed = false, reason = "background_unobservable")
+  } else if (classification.speechDetected && classification.protectedContext) {
     measured.copy(targetVolume = currentVolume, changed = false, reason = "protected_context_speech")
   } else {
     measured
+  }
+}
+
+/** Confirm the same target across independent microphone captures before writing the ringer. */
+class AmbientVolumeConfirmation {
+  private var pending: Pair<Int, Int>? = null
+
+  fun confirm(decision: AmbientVolumeDecision): AmbientVolumeDecision {
+    val target = decision.previousVolume to decision.targetVolume
+    val confirmed = decision.changed && pending == target
+    pending = if (decision.changed && !confirmed) target else null
+    return if (decision.changed && !confirmed) {
+      decision.copy(targetVolume = decision.previousVolume, changed = false, reason = "awaiting_noise_confirmation")
+    } else {
+      decision
+    }
   }
 }
 
@@ -111,10 +129,11 @@ class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientV
       (maxVolume - minVolume) + minVolume).roundToInt()
       .coerceIn(minVolume, maxVolume)
     val deltaDb = db - dbForVolume(boundedCurrent, minVolume, maxVolume)
-    if (kotlin.math.abs(deltaDb) < config.hysteresisDb) {
+    val halfStepDb = (config.loudDb - config.quietDb) / (2f * (maxVolume - minVolume))
+    if (currentVolume == boundedCurrent && kotlin.math.abs(deltaDb) < halfStepDb + config.hysteresisDb) {
       return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "within_hysteresis")
     }
-    return AmbientVolumeDecision(db, boundedCurrent, desired, desired != boundedCurrent, "ambient_curve")
+    return AmbientVolumeDecision(db, currentVolume, desired, desired != currentVolume, "ambient_curve")
   }
 
   private fun dbForVolume(volume: Int, minVolume: Int, maxVolume: Int): Float {
@@ -124,7 +143,7 @@ class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientV
 }
 
 object DecibelMeter {
-  /** Converts a PCM16 window to calibrated dB SPL. The PCM array is not retained. */
+  /** Converts a PCM16 window to a relative level with an optional offset. */
   fun pcm16ToDb(samples: ShortArray, calibrationOffsetDb: Float = 90f): Float {
     if (samples.isEmpty()) return Float.NaN
     var sumSquares = 0.0

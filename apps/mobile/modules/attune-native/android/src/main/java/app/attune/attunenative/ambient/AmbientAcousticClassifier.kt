@@ -37,7 +37,8 @@ data class AmbientClassification(
   val protectedContext: Boolean,
   val confidence: Float,
   val reason: String,
-  val source: String = "microphone_acoustic_features"
+  val source: String = "microphone_acoustic_features",
+  val backgroundObservable: Boolean = true
 ) {
   fun toMap(): Map<String, Any?> = mapOf(
     "backgroundDb" to backgroundDb,
@@ -113,6 +114,19 @@ object AmbientAcousticClassifier {
       )
     }
 
+    val clippedSamples = samples.count { it >= 32_760 || it <= -32_760 }
+    if (clippedSamples > samples.size / 100 || samples.all { it == samples[0] }) {
+      return AmbientClassification(
+        backgroundDb = 0f,
+        environment = "unknown",
+        speechDetected = false,
+        protectedContext = context.protectsSpeech,
+        confidence = 0f,
+        reason = if (clippedSamples > samples.size / 100) "microphone_clipping" else "microphone_signal_flat",
+        backgroundObservable = false
+      )
+    }
+
     val loudFrames = frames.filter { it.db >= 35f }
     val voicedFrames = loudFrames.filter { isSpeechLike(it) }
     val speechRatio = voicedFrames.size.toFloat() / frames.size.toFloat()
@@ -125,9 +139,7 @@ object AmbientAcousticClassifier {
     val nonVoiceFrames = frames.filterNot { isSpeechLike(it) }
     val floorFrames = nonVoiceFrames.ifEmpty { frames }
     val rawBackgroundDb = percentile(floorFrames.map { it.db }, 0.25f)
-    // If the entire second is a stable voice, the true room floor is unobservable. Treat it as
-    // quiet rather than using the voice peak to make the ringer louder; later windows can recover
-    // as soon as non-speech evidence appears.
+    // Preserve the legacy display scale, but never use a speech-dominated window to change volume.
     val speechDominatesWindow = speechDetected && voicedFrames.size >= frames.size / 2 && nonVoiceFrames.size < 3
     val backgroundDb = if (speechDominatesWindow) {
       min(rawBackgroundDb, QUIET_DB - 1f)
@@ -197,17 +209,20 @@ object AmbientAcousticClassifier {
       speechDetected = speechDetected,
       protectedContext = context.protectsSpeech,
       confidence = confidence,
-      reason = kindReason
+      reason = kindReason,
+      backgroundObservable = !speechDominatesWindow
     )
   }
 
   private fun frameFeatures(samples: ShortArray, start: Int, end: Int, sampleRate: Int): FrameFeatures {
     var sumSquares = 0.0
+    var sum = 0.0
     var crossings = 0
     var previous = samples[start].toFloat()
     for (index in start until end) {
       val value = samples[index].toDouble() / Short.MAX_VALUE.toDouble()
       sumSquares += value * value
+      sum += value
       if (index > start) {
         val current = samples[index].toFloat()
         if ((current >= 0f && previous < 0f) || (current < 0f && previous >= 0f)) crossings += 1
@@ -215,7 +230,8 @@ object AmbientAcousticClassifier {
       }
     }
     val count = (end - start).coerceAtLeast(1)
-    val rms = sqrt(sumSquares / count).coerceAtLeast(1e-7)
+    val mean = sum / count
+    val rms = sqrt((sumSquares / count - mean * mean).coerceAtLeast(0.0)).coerceAtLeast(1e-7)
     val db = (20.0 * kotlin.math.log10(rms) + 90.0).toFloat()
     val zcr = crossings.toFloat() / (count - 1).coerceAtLeast(1).toFloat()
     val periodicity = autocorrelationPeak(samples, start, end, sampleRate)
