@@ -79,6 +79,7 @@
       android:name="app.attune.attunenative.ambient.AttuneAmbientAudioService"
       android:exported="false"
       android:foregroundServiceType="microphone" />
+    <receiver android:name="app.attune.attunenative.ambient.AmbientQuietStopReceiver" android:exported="false" />
 
     <!-- Scheduled ringer profiles use inexact alarms and recover after boot, clock and timezone changes. -->
     <receiver

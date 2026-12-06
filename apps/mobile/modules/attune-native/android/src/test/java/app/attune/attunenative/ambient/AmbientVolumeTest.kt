@@ -7,6 +7,37 @@ import org.junit.Test
 
 class AmbientVolumeTest {
   @Test
+  fun volumeNearStepBoundaryDoesNotBounce() {
+    val controller = AmbientVolumeController(
+      AmbientVolumeConfig(quietDb = 40f, loudDb = 80f, minVolume = 2, maxVolume = 6)
+    )
+    assertFalse(controller.decide(db = 65.5f, currentVolume = 4).changed)
+    assertFalse(controller.decide(db = 64.5f, currentVolume = 5).changed)
+    assertTrue(controller.decide(db = 69f, currentVolume = 4).changed)
+  }
+
+  @Test
+  fun transientNoiseAndBlockedSamplesDoNotChangeTheRinger() {
+    val confirmation = AmbientVolumeConfirmation()
+    val loud = AmbientVolumeDecision(80f, 4, 7, true, "ambient_curve")
+    assertFalse(confirmation.confirm(loud).changed)
+    assertFalse(confirmation.confirm(loud.copy(changed = false, reason = "scheduled_profile_active")).changed)
+    assertFalse(confirmation.confirm(loud).changed)
+    assertFalse(confirmation.confirm(loud.copy(previousVolume = 5)).changed)
+    assertEquals(loud.copy(previousVolume = 5), confirmation.confirm(loud.copy(previousVolume = 5)))
+  }
+
+  @Test
+  fun speechThatObscuresBackgroundCannotQuietTheRinger() {
+    val classification = AmbientClassification(41f, "unknown", true, false, 0f, "speech_dominates", backgroundObservable = false)
+    val quieter = AmbientVolumeDecision(41f, 6, 3, true, "ambient_curve")
+    val decision = AmbientVolumePolicy.protectSpeech(quieter, classification, 6)
+    assertFalse(decision.changed)
+    assertEquals(6, decision.targetVolume)
+    assertEquals("background_unobservable", decision.reason)
+  }
+
+  @Test
   fun volumeChangesOnlyOutsideHysteresisBand() {
     val controller = AmbientVolumeController(
       AmbientVolumeConfig(quietDb = 40f, loudDb = 80f, minVolume = 2, maxVolume = 12, hysteresisDb = 3f)
