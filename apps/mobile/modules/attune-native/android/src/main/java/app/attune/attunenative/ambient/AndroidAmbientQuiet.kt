@@ -26,7 +26,7 @@ internal class AndroidAmbientQuiet(
   private val settingsStore: AmbientUserSettingsStore,
   private val profileStore: VolumeProfileStore
 ) {
-  private val episode = AmbientQuietEpisode()
+  private val episode = AmbientQuietEpisode(settingsStore::handledQuietKeys, settingsStore::saveHandledQuietKeys)
   private val warning = AmbientQuietWarning(context)
 
   fun current(): AmbientQuietContext? {
@@ -41,18 +41,20 @@ internal class AndroidAmbientQuiet(
         else -> SavedPlaceMatch.UNKNOWN
       }
     } else SavedPlaceMatch.UNKNOWN
-    if (place == SavedPlaceMatch.OUTSIDE) episode.clearWhenOutside()
-    return ambientQuietContext(classKey, "place:$placeRevision", place)
+    val placeKey = "saved-place"
+    if (place == SavedPlaceMatch.OUTSIDE || anchor == null) episode.clearWhenOutside(placeKey)
+    return ambientQuietContext(classKey, placeKey, place, settingsStore.allowTimetableOnly())
+      ?.let { it.copy(placeRevision = placeRevision.takeIf { placeKey in it.keys }) }
   }
 
   fun hasActiveVolumeProfile(): Boolean =
     VolumeProfileResolver.resolve(profileStore.read(), System.currentTimeMillis(), ZoneId.systemDefault()) != null
 
-  fun decide(db: Float, quiet: AmbientQuietContext, before: Int): AmbientVolumeDecision {
+  fun decide(quiet: AmbientQuietContext, before: Int, enabled: () -> Boolean): VolumeApplyDecision {
     val proposal = { target: Int, changed: Boolean, reason: String ->
-      AmbientVolumeDecision(db, before, target, changed, "${quiet.reason}|$reason")
+      VolumeApplyDecision(target, changed, "${quiet.reason}|$reason")
     }
-    if (!episode.shouldPrompt(quiet)) return proposal(before, false, "context_ringer_held")
+    if (!enabled() || !episode.shouldPrompt(quiet)) return proposal(before, false, "context_ringer_held")
     val target = targetVolume(before) ?: return proposal(before, false, "context_ringer_held")
     val token = warning.post(quiet) ?: return proposal(before, false, "volume_warning_unavailable")
     try {
@@ -60,13 +62,15 @@ internal class AndroidAmbientQuiet(
       Thread.sleep(300L)
       if (!warning.visible(token) || !warning.startCountdown(token, quiet)) {
         val stopped = !warning.isPending(token)
-        if (stopped) episode.finish(quiet)
+        if (stopped && enabled()) episode.finish(quiet)
         return proposal(before, false, if (stopped) "volume_reduction_stopped" else "volume_warning_unavailable")
       }
       Thread.sleep(5_000L)
+      if (Thread.currentThread().isInterrupted || !enabled() || current() != quiet) {
+        return proposal(before, false, "volume_reduction_stopped")
+      }
       episode.finish(quiet)
-      if (Thread.currentThread().isInterrupted || !warning.visible(token) ||
-        current()?.keys != quiet.keys || volume.currentRingVolume() != before ||
+      if (!warning.visible(token) || volume.currentRingVolume() != before ||
         targetVolume(before) != target || !warning.consume(token)
       ) return proposal(before, false, "volume_reduction_stopped")
 
@@ -94,7 +98,7 @@ private class AmbientQuietWarning(private val context: Context) {
 
   fun post(quiet: AmbientQuietContext): String? {
     val token = UUID.randomUUID().toString()
-    activeToken.set(token)
+    if (!activeToken.compareAndSet(null, token)) return null
     if (publish(token, quiet, null)) return token
     cancel(token)
     return null
@@ -108,7 +112,7 @@ private class AmbientQuietWarning(private val context: Context) {
   fun visible(token: String): Boolean = runCatching {
     val notifications = manager ?: return false
     activeToken.get() == token && allowed(notifications) && notifications.activeNotifications.any {
-      it.id == ID && it.tag == CHANNEL && it.notification.extras.getString(TOKEN) == token
+      it.id == ID && it.tag == warningTag(token) && it.notification.extras.getString(TOKEN) == token
     }
   }.getOrDefault(false)
 
@@ -116,7 +120,7 @@ private class AmbientQuietWarning(private val context: Context) {
 
   fun cancel(token: String) {
     consume(token)
-    runCatching { manager?.cancel(CHANNEL, ID) }
+    runCatching { manager?.cancel(warningTag(token), ID) }
   }
 
   private fun allowed(notifications: NotificationManager): Boolean {
@@ -153,9 +157,10 @@ private class AmbientQuietWarning(private val context: Context) {
       .setDeleteIntent(stop)
       .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop).build())
       .setShowWhen(deadline != null)
+    if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(10_000L)
     if (deadline != null) builder.setWhen(deadline).setUsesChronometer(true).setChronometerCountDown(true)
     builder.extras.putString(TOKEN, token)
-    notifications.notify(CHANNEL, ID, builder.build())
+    notifications.notify(warningTag(token), ID, builder.build())
     true
   }.getOrDefault(false)
 
@@ -164,11 +169,12 @@ private class AmbientQuietWarning(private val context: Context) {
     private const val CHANNEL = "attune_ambient_quiet_warning"
     private const val ID = 7403
     private val activeToken = AtomicReference<String?>()
+    private fun warningTag(token: String) = "$CHANNEL:$token"
 
     fun stop(context: Context, token: String) {
       val pending = activeToken.get()
       if (pending == token && activeToken.compareAndSet(pending, null)) {
-        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(CHANNEL, ID) }
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(warningTag(token), ID) }
       }
     }
   }

@@ -106,6 +106,15 @@ class AmbientUserSettingsStore(context: Context) {
   }
 
   fun clear(): Boolean = preferences.edit().clear().commit()
+
+  fun contextEnabled(): Boolean = preferences.getBoolean("context_enabled", false)
+  fun setContextEnabled(value: Boolean): Boolean = preferences.edit().putBoolean("context_enabled", value).commit()
+  fun allowTimetableOnly(): Boolean = preferences.getBoolean("allow_timetable_only", false)
+  fun setAllowTimetableOnly(value: Boolean): Boolean = preferences.edit().putBoolean("allow_timetable_only", value).commit()
+  fun handledQuietKeys(): Set<String> = preferences.getStringSet("handled_quiet_keys", emptySet()).orEmpty().toSet()
+  fun saveHandledQuietKeys(keys: Set<String>) {
+    preferences.edit().putStringSet("handled_quiet_keys", keys.toSet()).apply()
+  }
 }
 
 object AmbientRuntime {
@@ -255,7 +264,8 @@ class AmbientSampler(
         policyDecision
       })
       val finalDecision = if (quiet != null) {
-        quietPolicy.decide(db, quiet, current)
+        val result = quietPolicy.decide(quiet, current, ::hasMicrophonePermission)
+        AmbientVolumeDecision(db, current, result.targetVolume, result.changed, result.reason)
       } else if (!decision.changed || volumeController.setRingVolume(decision.targetVolume, settings.leaveHeadphonesAlone)) {
         decision
       } else {

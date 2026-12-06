@@ -7,8 +7,8 @@ import { control, layout, radius, space, useTheme } from '@/theme';
 import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
 import { AmbientProfiles } from '@/components/AmbientProfiles';
-import { useAttune } from '@/state/store';
-import { openPermissionSettings, permissionList, requestPostNotifications } from '@/state/permissionInfo';
+import { setState, useAttune } from '@/state/store';
+import { openPermissionSettings, permissionList, requestMicrophone, requestPostNotifications } from '@/state/permissionInfo';
 import { haptic } from '@/lib/haptics';
 import { percent } from '@/lib/format';
 import type { NoiseEnvironment } from '@/state/types';
@@ -54,9 +54,11 @@ export default function VolumeScreen() {
   const samples = useAttune((s) => s.volume);
   const micStatus = useAttune((s) => s.permissions.microphone);
   const notificationStatus = useAttune((s) => s.permissions.postNotifications);
+  const volumeStatus = useAttune((s) => s.features.volume);
   const [minVol, setMinVol] = useState(0.15);
   const [maxVol, setMaxVol] = useState(0.9);
   const [leaveHeadphones, setLeaveHeadphones] = useState(true);
+  const [allowTimetableOnly, setAllowTimetableOnly] = useState<boolean | null>(null);
 
   useEffect(() => {
     const native = getAttuneNative();
@@ -65,6 +67,9 @@ export default function VolumeScreen() {
       if (typeof config.minVolumeFraction === 'number') setMinVol(config.minVolumeFraction);
       if (typeof config.maxVolumeFraction === 'number') setMaxVol(config.maxVolumeFraction);
       if (typeof config.leaveHeadphonesAlone === 'boolean') setLeaveHeadphones(config.leaveHeadphonesAlone);
+      if (typeof config.allowTimetableOnly === 'boolean' && native.setAmbientTimetableOnly) {
+        setAllowTimetableOnly(config.allowTimetableOnly);
+      }
     }).catch(() => {});
   }, []);
 
@@ -81,7 +86,7 @@ export default function VolumeScreen() {
   };
 
   const last = samples.length ? samples[samples.length - 1] : null;
-  const lastLevel = last && !last.reason?.includes('background_unobservable') ? last.db : null;
+  const lastLevel = micStatus === 'granted' && last && !last.reason?.includes('background_unobservable') ? last.db : null;
   const readableSamples = samples.filter((sample) => !sample.reason?.includes('background_unobservable'));
   const inner = Math.min(width, layout.maxContent + layout.gutter * 2) - layout.gutter * 2 - layout.cardPadding * 2 - control.hairline * 2;
 
@@ -92,7 +97,9 @@ export default function VolumeScreen() {
       back
       bottomInset={space[4]}
       hero={
-        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(mic)}>
+        <FeatureHero feature="volume" onGrant={() => volumeStatus.missing.includes('postNotifications')
+          ? void requestPostNotifications() : openPermissionSettings(mic)}>
+          {micStatus !== 'denied' && (
           <View style={{ marginTop: space[4], gap: space[2] }}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
               <Text
@@ -113,6 +120,7 @@ export default function VolumeScreen() {
               {last ? ambientStatus(last) : 'One-second samples. Raw audio is never saved.'}
             </Text>
           </View>
+          )}
         </FeatureHero>
       }
     >
@@ -122,12 +130,21 @@ export default function VolumeScreen() {
             <View style={{ flexDirection: 'row', gap: space[3], alignItems: 'flex-start' }}>
               <MicOff size={control.icon} color={accent.text} strokeWidth={control.stroke} />
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <Text variant="bodyMedium">Microphone access is off</Text>
+                <Text variant="bodyMedium">{volumeStatus.mode === 'reduced' ? 'Context Mode' : 'Microphone access is off'}</Text>
                 <Text variant="callout" tone="secondary">
-                  Scheduled profiles still work. Enable the microphone for live noise readings.
+                  Live noise measurement is off. Timetable and saved-place rules use the quiet ringer level. Scheduled profiles still work.
                 </Text>
               </View>
             </View>
+            {volumeStatus.enabled && (
+              <Row title="Enable live noise measurement" last onPress={() => {
+                void requestMicrophone().then(async (result) => {
+                  if (result !== 'granted') return;
+                  setState((state) => ({ permissions: { ...state.permissions, microphone: 'granted' } }));
+                  await getAttuneNative()?.startService('ambient');
+                }).catch(() => {});
+              }} />
+            )}
           </Card>
         </Reveal>
       )}
@@ -138,6 +155,15 @@ export default function VolumeScreen() {
           <Text variant="callout" tone="secondary" style={{ marginVertical: space[2] }}>
             Ambient Volume uses your reviewed timetable and saved place from Smart Focus. A notification gives you five seconds to tap Stop before the ringer is lowered.
           </Text>
+          {allowTimetableOnly !== null && (
+            <Row title="Use timetable without location"
+              subtitle="Apply class times when the saved place cannot be confirmed."
+              trailing={<Switch value={allowTimetableOnly} color={accent.base} accessibilityLabel="Use timetable without location"
+                onChange={(value) => {
+                  void getAttuneNative()?.setAmbientTimetableOnly?.(value)
+                    .then((saved) => { if (saved) setAllowTimetableOnly(value); }).catch(() => {});
+                }} />} />
+          )}
           <Row title="Manage timetable and saved place" onPress={() => router.push('/feature/focus')} last={notificationStatus === 'granted'} />
           {notificationStatus !== 'granted' && (
             <Row title="Allow warning notifications" subtitle="Required before automatic class or place reductions"

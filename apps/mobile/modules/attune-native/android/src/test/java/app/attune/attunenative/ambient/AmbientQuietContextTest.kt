@@ -13,6 +13,15 @@ class AmbientQuietContextTest {
     assertEquals("class_at_saved_place", ambientQuietContext("class:1", "place:1", SavedPlaceMatch.INSIDE)?.reason)
     assertNull(ambientQuietContext("class:1", "place:1", SavedPlaceMatch.OUTSIDE))
     assertNull(ambientQuietContext(null, "place:1", SavedPlaceMatch.UNKNOWN))
+    assertNull(ambientQuietContext("class:1", "place:1", SavedPlaceMatch.UNKNOWN, allowTimetableOnly = false))
+  }
+
+  @Test
+  fun schedulesOnlyEnabledContextAndPicksClassBoundaryOverLaterPlaceCheck() {
+    assertNull(nextAmbientContextCheck(1_000, false, 2_000, true))
+    assertNull(nextAmbientContextCheck(1_000, true, 900, false))
+    assertEquals(2_000L, nextAmbientContextCheck(1_000, true, 2_000, true))
+    assertEquals(301_000L, nextAmbientContextCheck(1_000, true, null, true))
   }
 
   @Test
@@ -24,7 +33,7 @@ class AmbientQuietContextTest {
     episode.finish(inClass)
     assertFalse(episode.shouldPrompt(inClass))
     assertFalse(episode.shouldPrompt(afterClass))
-    episode.clearWhenOutside()
+    episode.clearWhenOutside("place:1")
     assertTrue(episode.shouldPrompt(afterClass))
   }
 
@@ -33,5 +42,13 @@ class AmbientQuietContextTest {
     val episode = AmbientQuietEpisode()
     episode.finish(requireNotNull(ambientQuietContext("class:1", "place:1", SavedPlaceMatch.UNKNOWN)))
     assertTrue(episode.shouldPrompt(requireNotNull(ambientQuietContext("class:2", "place:1", SavedPlaceMatch.UNKNOWN))))
+  }
+
+  @Test
+  fun restoredEpisodeDoesNotRepeatTheWarningAfterProcessRestart() {
+    var saved = emptySet<String>()
+    val quiet = requireNotNull(ambientQuietContext("class:1", "place:1", SavedPlaceMatch.INSIDE))
+    AmbientQuietEpisode({ saved }, { saved = it }).finish(quiet)
+    assertFalse(AmbientQuietEpisode({ saved }, { saved = it }).shouldPrompt(quiet))
   }
 }
