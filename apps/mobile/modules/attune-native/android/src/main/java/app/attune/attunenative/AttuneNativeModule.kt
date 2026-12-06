@@ -196,7 +196,15 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("getAmbientConfig") {
-      AmbientUserSettingsStore(requireContext()).read().toMap()
+      val store = AmbientUserSettingsStore(requireContext())
+      store.read().toMap() + ("allowTimetableOnly" to store.allowTimetableOnly())
+    }
+
+    AsyncFunction("setAmbientTimetableOnly") { allowed: Boolean ->
+      val context = requireContext()
+      AmbientUserSettingsStore(context).setAllowTimetableOnly(allowed).also { saved ->
+        if (saved) AmbientProfileRuntime.get(context).reconcile()
+      }
     }
 
     AsyncFunction("setAmbientConfig") { minVolumeFraction: Double, maxVolumeFraction: Double, leaveHeadphonesAlone: Boolean ->
@@ -210,7 +218,10 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("clearAmbientConfig") {
-      AmbientUserSettingsStore(requireContext()).clear()
+      val context = requireContext()
+      AmbientUserSettingsStore(context).clear().also { cleared ->
+        if (cleared) AmbientProfileRuntime.get(context).reconcile()
+      }
     }
 
     // Persists the profile list, then reconciles the native scheduler. Malformed payloads leave
@@ -292,13 +303,14 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("clearFocusLearning") {
-      FocusRuntime.get(requireContext()).clearLearning()
+      val context = requireContext()
+      FocusRuntime.get(context).clearLearning().also { refreshAmbientContext(context) }
     }
 
     AsyncFunction("saveFocusPlace") { promise: Promise ->
       val context = requireContext()
       timetableWorker.execute {
-        runCatching { FocusRuntime.get(context).saveCurrentPlace() }.fold(
+        runCatching { FocusRuntime.get(context).saveCurrentPlace().also { refreshAmbientContext(context) } }.fold(
           promise::resolve,
           { promise.reject("ERR_FOCUS_PLACE", "Could not save the current place", null) }
         )
@@ -306,7 +318,8 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("clearFocusPlace") {
-      FocusRuntime.get(requireContext()).clearPlace()
+      val context = requireContext()
+      FocusRuntime.get(context).clearPlace().also { refreshAmbientContext(context) }
     }
 
     AsyncFunction("saveFocusTimetable") { rows: List<Map<String, Any?>>, validFrom: String, validUntil: String ->
@@ -329,7 +342,8 @@ class AttuneNativeModule : Module() {
           startDate = row["startDate"] as? String, endDate = row["endDate"] as? String
         )
       }
-      FocusRuntime.get(requireContext()).saveTimetable(entries, validFrom, validUntil)
+      val context = requireContext()
+      FocusRuntime.get(context).saveTimetable(entries, validFrom, validUntil).also { refreshAmbientContext(context) }
     }
 
     AsyncFunction("pickFocusTimetable") { promise: Promise ->
@@ -650,25 +664,21 @@ class AttuneNativeModule : Module() {
       val camera = cameraGranted && launchForeground(context, Intent(context, app.attune.attunenative.attention.AttuneAttentionCameraService::class.java))
       return if (requested == "camera") camera else sensors
     }
-    val intent = when (requested) {
-      "ambient", "audio", "volume" -> {
-        if (!hasRuntimePermission(context, Manifest.permission.RECORD_AUDIO)) return false
-        Intent(context, app.attune.attunenative.ambient.AttuneAmbientAudioService::class.java)
+    if (requested in setOf("ambient", "audio", "volume", "ambient_context")) {
+      if (requested != "ambient_context" && hasRuntimePermission(context, Manifest.permission.RECORD_AUDIO)) {
+        launchForeground(context, Intent(context, app.attune.attunenative.ambient.AttuneAmbientAudioService::class.java))
       }
-      "notification", "notifications" -> {
-        if (!NotificationAccessChecker.isEnabled(context)) return false
-        AttuneNotificationChannels.ensure(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-          android.service.notification.NotificationListenerService.requestRebind(
-            ComponentName(context, AttuneNotificationListenerService::class.java)
-          )
-          return true
-        }
-        return false
-      }
-      else -> return false
+      return AmbientProfileRuntime.get(context).setContextEnabled(true)
     }
-    return launchForeground(context, intent)
+    if (requested !in setOf("notification", "notifications") || !NotificationAccessChecker.isEnabled(context)) {
+      return false
+    }
+    AttuneNotificationChannels.ensure(context)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+    android.service.notification.NotificationListenerService.requestRebind(
+      ComponentName(context, AttuneNotificationListenerService::class.java)
+    )
+    return true
   }
 
   private fun launchForeground(context: Context, intent: Intent): Boolean = runCatching {
@@ -687,12 +697,22 @@ class AttuneNativeModule : Module() {
       context.stopService(Intent(context, app.attune.attunenative.attention.AttuneAttentionSensorService::class.java))
       return true
     }
+    if (service.trim().lowercase() in setOf("ambient", "audio", "volume", "ambient_context")) {
+      val stopped = AmbientProfileRuntime.get(context).setContextEnabled(false)
+      context.stopService(Intent(context, app.attune.attunenative.ambient.AttuneAmbientAudioService::class.java))
+      return stopped
+    }
     val intent = when (service.trim().lowercase()) {
       "camera" -> Intent(context, app.attune.attunenative.attention.AttuneAttentionCameraService::class.java)
-      "ambient", "audio", "volume" -> Intent(context, app.attune.attunenative.ambient.AttuneAmbientAudioService::class.java)
       else -> return false
     }
     return context.stopService(intent)
+  }
+
+  private fun refreshAmbientContext(context: Context) {
+    if (AmbientUserSettingsStore(context).contextEnabled()) {
+      runCatching { AmbientProfileRuntime.get(context).reconcile() }
+    }
   }
 
   private fun hasRuntimePermission(context: Context, permission: String): Boolean =

@@ -25,6 +25,7 @@ const ENV_LABEL: Record<NoiseEnvironment, string> = {
 const DB_LO = 30;
 const DB_HI = 90;
 const mic = permissionList.find((p) => p.key === 'microphone')!;
+const warnings = permissionList.find((p) => p.key === 'postNotifications')!;
 
 function ambientStatus(sample: { reason?: string; confidence?: number | null; source?: string }) {
   const reason = sample.reason ?? '';
@@ -42,6 +43,7 @@ export default function VolumeScreen() {
   const { width } = useWindowDimensions();
   const samples = useAttune((s) => s.volume);
   const micStatus = useAttune((s) => s.permissions.microphone);
+  const needsWarningPermission = useAttune((s) => s.features.volume.missing.includes('postNotifications'));
   const [minVol, setMinVol] = useState(0.15);
   const [maxVol, setMaxVol] = useState(0.9);
   const [leaveHeadphones, setLeaveHeadphones] = useState(true);
@@ -78,7 +80,7 @@ export default function VolumeScreen() {
       back
       bottomInset={space[4]}
       hero={
-        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(mic)}>
+        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(needsWarningPermission ? warnings : mic)}>
           <View style={{ marginTop: space[4], gap: space[2] }} accessible accessibilityLabel={last ? `${last.db} decibels, ${ENV_LABEL[last.environment]}` : 'No noise reading yet'}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
               <Text

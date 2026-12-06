@@ -210,6 +210,7 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   syncFederatedKeyboard(): Promise<Record<string, unknown>>;
   getAmbientHistory(limit?: number): Promise<NativeHistoryRecord[]>;
   getAmbientConfig(): Promise<Record<string, unknown>>;
+  setAmbientTimetableOnly?(allowed: boolean): Promise<boolean>;
   setAmbientConfig(minVolumeFraction: number, maxVolumeFraction: number, leaveHeadphonesAlone: boolean): Promise<boolean>;
   clearAmbientConfig(): Promise<boolean>;
   /** Persists the canonical profile list and reconciles the native scheduler (ring stream only). */
