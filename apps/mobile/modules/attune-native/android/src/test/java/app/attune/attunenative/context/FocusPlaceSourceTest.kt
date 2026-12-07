@@ -32,6 +32,14 @@ class FocusPlaceSourceTest {
     assertEquals(FocusPlacePolicy.LOCATION_SOURCE, outside.source)
   }
 
+  @Test fun liveCapturePrefersAccurateGpsOverNewerCoarseFixAndIgnoresStaleGps() {
+    val fused = fix(20.0, accuracy = 130.0, at = 200_100)
+    val gps = fix(20.0, accuracy = 12.0, at = 200_000)
+    assertEquals(gps, FocusPlacePolicy.betterCaptureFix(fused, gps, 200_500))
+    assertEquals(gps, FocusPlacePolicy.betterCaptureFix(gps, fused, 200_500))
+    assertEquals(fused, FocusPlacePolicy.betterCaptureFix(fused, gps.copy(observedElapsedMs = 1_000), 200_500))
+  }
+
   @Test fun staleOrFutureCoordinatesAreNeverUsedAndOnlySavedWifiCanFillTheGap() {
     val stale = FocusPlacePolicy.sense(anchor, fix(20.0, at = 1_000), null, 200_000, 500_000)
     assertEquals(EvidenceStatus.STALE, stale.status)
