@@ -1,18 +1,70 @@
-# Priority Inbox: Code Method & Testing Approach
+# Priority Inbox ("Smart Group-Chat Ranking")
 
-Priority Inbox ranks incoming Android notifications on-device, elevates urgent messages (`REPOST_ATTUNE`), consolidates confident low-priority noise into one summary (`CANCEL_TO_DIGEST`), and preserves anything uncertain, protected, or mid-band (`KEEP_ORIGINAL`).
+Priority Inbox ranks incoming Android notifications on-device, elevates urgent messages onto Attune's priority channel (`REPOST_ATTUNE`), consolidates confident low-priority noise into one quiet summary (`CANCEL_TO_DIGEST`), and preserves anything uncertain, protected, or mid-band in the original app (`KEEP_ORIGINAL`).
+
+No raw notification text, sender names, conversation titles, audio, or embeddings leave the phone. The pipeline is **conservative and fail-open by design**: adaptation defaults to off (`false`), incomplete/ambiguous inputs stay in the source app, and a cancelled/failed side effect never drops an alert.
 
 Companion files:
-- Device sign-off checklist: [`PRIORITY_INBOX_DEVICE_TESTS.md`](./PRIORITY_INBOX_DEVICE_TESTS.md)
+- Physical device & OEM checklist: [`PRIORITY_INBOX_DEVICE_TESTS.md`](./PRIORITY_INBOX_DEVICE_TESTS.md)
 - Offline intent head & evaluation notes: [`models/notification/README.md`](../../../../../models/notification/README.md)
 
 ---
 
-## 1. Code Method (`Sense -> Understand -> Score -> Adapt -> Act`)
+## 1. Product Loop & Architecture (`Sense -> Understand -> Score -> Adapt -> Care`)
+
+```mermaid
+flowchart LR
+  S["AttuneNotificationListenerService\n(NotificationListenerService)"] --> C["ListenerPostCoordinator\n(5s expiry, supersession, 32-slot backlog)"]
+  C --> E["NotificationEngine\n(Single thread: priority 0 actions, priority 1 posts)"]
+  E --> P["AndroidNotificationParser + NotificationParser\n(Newest message isolated + bounded thread context)"]
+  P --> U["3-Stage Understanding\n(Clause guards -> College rules -> ONNX int8 + Intent Head)"]
+  U --> R["NotificationScorer.scoreGuarded\n(Tier + History [-20..20] + ChatRule + Context + Floor last)"]
+  R --> D["NotificationAdaptationPolicy\n(<=35 Digest | 36..59 Keep | >=60 Repost)"]
+  D --> A["OS Actions + Encrypted Store\n(Priority/Quiet/Digest + AES-256-GCM + Derived History)"]
+  A --> UI["AttuneNativeModule -> notify.tsx\n(Live inbox, Why card, Chat rules, Privacy controls)"]
+```
+
+### 1.1 File Inventory
+
+- **Android Native (`app/attune/attunenative/notification/`, 22 files)**:
+  - Ingress, Channels & Health: [`AttuneNotificationListenerService.kt`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt), [`NotificationAccess.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAccess.kt), [`NotificationActionReceiver.kt`](./src/main/java/app/attune/attunenative/notification/NotificationActionReceiver.kt)
+  - Orchestration & Policy: [`NotificationEngine.kt`](./src/main/java/app/attune/attunenative/notification/NotificationEngine.kt), [`NotificationAdaptation.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAdaptation.kt), [`PendingActionRegistry.kt`](./src/main/java/app/attune/attunenative/notification/PendingActionRegistry.kt)
+  - Parsing & Thread Context: [`NotificationParsing.kt`](./src/main/java/app/attune/attunenative/notification/NotificationParsing.kt), [`NotificationParsingCore.kt`](./src/main/java/app/attune/attunenative/notification/NotificationParsingCore.kt)
+  - Rules & ONNX Semantics: [`NotificationSemantics.kt`](./src/main/java/app/attune/attunenative/notification/NotificationSemantics.kt), [`CollegeNotificationContext.kt`](./src/main/java/app/attune/attunenative/notification/CollegeNotificationContext.kt), [`BertWordPieceTokenizer.kt`](./src/main/java/app/attune/attunenative/notification/BertWordPieceTokenizer.kt), [`AndroidNotificationSemanticModel.kt`](./src/main/java/app/attune/attunenative/notification/AndroidNotificationSemanticModel.kt), [`SemanticIntentHead.kt`](./src/main/java/app/attune/attunenative/notification/SemanticIntentHead.kt), [`NotificationSemanticFusion.kt`](./src/main/java/app/attune/attunenative/notification/NotificationSemanticFusion.kt), [`MessageUnderstanding.kt`](./src/main/java/app/attune/attunenative/notification/MessageUnderstanding.kt)
+  - Scoring, Personalization & Records: [`NotificationRanking.kt`](./src/main/java/app/attune/attunenative/notification/NotificationRanking.kt), [`NotificationPersonalRanking.kt`](./src/main/java/app/attune/attunenative/notification/NotificationPersonalRanking.kt), [`Personalization.kt`](./src/main/java/app/attune/attunenative/notification/Personalization.kt), [`NotificationRecords.kt`](./src/main/java/app/attune/attunenative/notification/NotificationRecords.kt)
+  - Encrypted Persistence: [`NotificationInbox.kt`](./src/main/java/app/attune/attunenative/notification/NotificationInbox.kt), [`SecureStorage.kt`](./src/main/java/app/attune/attunenative/notification/SecureStorage.kt), [`LegacyNotificationDigest.kt`](./src/main/java/app/attune/attunenative/notification/LegacyNotificationDigest.kt)
+- **Bundled Model Assets (`assets/notification_semantics/`)**: SHA-256 verified `encoder.onnx`, `vocab.txt`, `intent_head.json`, `references.json`, and `manifest.json`.
+- **Expo Bridge & React Native**: [`AttuneNativeModule.kt`](../AttuneNativeModule.kt), [`notifyMapping.ts`](../../../../src/state/notifyMapping.ts), [`nativeHydration.ts`](../../../../src/state/nativeHydration.ts), [`notify.tsx`](../../../../src/app/feature/notify.tsx).
+
+---
+
+## 2. Permissions, Graceful Degradation & Notification Channels
+
+### 2.1 Permissions & Fail-Open Fallbacks ([`NotificationAccess.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAccess.kt))
+`NotificationListenerHealth.snapshot` monitors 8 readiness flags and surfaces actionable issues without crashing or nagging:
+
+| Check / Issue Key | Source | Behavior When Missing / Denied |
+|---|---|---|
+| `notification_access_missing` | `Settings.Secure` (`enabled_notification_listeners`) | Listener cannot read incoming alerts; UI shows setup grant CTA (`ACTION_NOTIFICATION_LISTENER_SETTINGS`) |
+| `listener_not_connected` | `NotificationListenerHealth.connected` | `onListenerDisconnected` triggers `requestRebind` (`API 24+`); UI surfaces diagnostic card |
+| `post_permission_missing` | `Manifest.permission.POST_NOTIFICATIONS` (`API 33+`) | Priority & digest posts cannot run; `NotificationAdaptationPolicy` returns `KEEP_ORIGINAL` (`attune_post_permission_unavailable`) |
+| `app_notifications_blocked` | `NotificationManager.areNotificationsEnabled()` | All Attune reposts/digests suppressed; originals remain untouched in source apps |
+| `priority_channel_blocked` / `digest_channel_blocked` | `NotificationChannel.importance != IMPORTANCE_NONE` | Blocked path degrades to `KEEP_ORIGINAL` instead of cancelling source notification |
+| `adaptation_paused` | `NotificationAdaptationSettings` (`adaptation_enabled`, default `false`) | Listener stays passive/diagnostic until explicitly enabled |
+| `battery_optimised` | `PowerManager.isIgnoringBatteryOptimizations` | Non-blocking warning (`One suggestion`) noting OEM background Doze/rebind risk |
+
+### 2.2 Android Notification Channels (`AttuneNotificationChannels`)
+- `attune_priority` (`"Priority messages"`, `IMPORTANCE_HIGH`, `VISIBILITY_PRIVATE`): Elevated urgent notifications with sound/heads-up.
+- `attune_priority_quiet` (`"Priority updates (silent)"`, `IMPORTANCE_LOW`, `VISIBILITY_PRIVATE`): Follow-ups in the same chat within `60 s` cooldown (`DeliveryPolicy`), avoiding buzz fatigue.
+- `attune_digest` (`"Held for later"`, `IMPORTANCE_LOW`, `VISIBILITY_PRIVATE`, badge enabled): Single live `InboxStyle` summary showing up to 5 recent held items (ID `2`, tag `attune-digest`) plus lockscreen-safe public count (`"Open Attune to read them"`).
+
+---
+
+## 3. Code Method (`Sense -> Understand -> Score -> Adapt -> Act`)
 
 All notification state mutations execute on one single background thread (`attune-notifications`) backed by `ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, PriorityBlockingQueue())` inside [`NotificationEngine.kt`](./src/main/java/app/attune/attunenative/notification/NotificationEngine.kt). Single-thread execution serializes all in-memory/on-disk state updates so engine state cannot race; OS binder handoffs (`isCurrent()` followed by `cancelNotification` / `cancelSource`) have a narrow check-then-act window where concurrent source cancellation or supersession is detected and fails open (worst case: a brief duplicate alert, never a silently lost urgent message).
 
-### 1.1 Sense, Queue Priority, Concurrency Guard & Overflow Policy
+### 3.1 Sense, Queue Priority, Concurrency Guard & Overflow Policy
 - **Isolated Priority Action Lane (`NotificationEngine`)**:
   - `PrioritizedTask(priority, order)` pairs priority with a monotonic `AtomicLong` sequence tie-breaker so equal-priority tasks always execute strictly in FIFO submission order.
   - Background notification ranking (`NotificationEngine.post`, `priority = 1`) shares a 32-slot atomic backlog counter (`MAX_QUEUED_POSTS = 32`). When `1` task is active on the worker and `32` background tasks sit in backlog (`33` submissions admitted), the **`34th` submission fails open** (`post()` returns `false`, `ListenerPostCoordinator` clears the pending token, and the source notification stays untouched in the original app).
@@ -21,15 +73,14 @@ All notification state mutations execute on one single background thread (`attun
   - For "Open original", `postPriority` passes the source app's `PendingIntent` directly to `setContentIntent(contentIntent)` with **no BroadcastReceiver trampoline**, avoiding Android 12+ notification-trampoline restrictions.
 - [`AttuneNotificationListenerService.kt`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt) delegates posted notification tracking to [`ListenerPostCoordinator`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt#L16-L61), ignoring self-notifications (`sbn.packageName == packageName`) and Attune reposts (`EXTRA_MARKER`).
 - Every queued task checks `isCurrent()`: the same listener binding is active, no newer post superseded `sbn.key`, no external removal (`reason != REASON_LISTENER_CANCEL`) occurred, and elapsed time since arrival is `<= 5_000 ms`.
-- [`NotificationAccess.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAccess.kt) tracks listener/channel/permission readiness and [`NotificationAdaptation.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAdaptation.kt) gates OS side effects behind `NotificationAdaptationSettings.isEnabled` (default `false`).
 
-### 1.2 Parsing & Identity
+### 3.2 Parsing & Identity
 - [`NotificationParsing.kt`](./src/main/java/app/attune/attunenative/notification/NotificationParsing.kt) (`AndroidNotificationParser`) extracts `MessagingStyle` messages and sender `Person` objects, checking both `Notification.EXTRA_MESSAGING_PERSON` (API 28+) and AndroidX `"android.messagingStyleUser"` (with pre-API-28 bundle/content fallback) to detect self-replies (`latestIsFromUser`).
 - [`NotificationParsingCore.kt`](./src/main/java/app/attune/attunenative/notification/NotificationParsingCore.kt) (`NotificationParser.parseSnapshot`) sorts dated messages chronologically, isolates `textForScoring` to **only the newest message body** (never group titles or earlier thread lines), and builds a bounded `conversationContext` (up to 6 preceding messages within 15 minutes and 2,048 total characters).
 - `ContentSignature` hashes `(packageName, notificationKey, timestampMs, senderIdentity, isFromUser, text)` to suppress duplicate re-posts (`DeliveryPolicy`).
 - [`PendingActionRegistry.kt`](./src/main/java/app/attune/attunenative/notification/PendingActionRegistry.kt) caches up to 150 `SourceActions` (`contentIntent`, `RemoteInput` reply, `markRead`) in memory keyed by `sha256(sbn.key)` and validated by `signature`. Because `PendingIntent`s cannot be persisted across process death, restarts degrade honestly (`open` launches the source app; `reply` returns `"unavailable"` or posts a fallback prompt).
 
-### 1.3 Three-Stage Understanding & Semantic Fusion
+### 3.3 Three-Stage Understanding & Semantic Fusion
 1. **Clause-Level Safety & Speech-Act Guards** ([`NotificationSemantics.kt`](./src/main/java/app/attune/attunenative/notification/NotificationSemantics.kt), `NotificationMeaningAnalyzer`):
    - Evaluates clause-level speech acts, scoped negation, subject negation, breathing recovery contradictions, historical/past markers, hypothetical/conditional scope, forwarded/quoted provenance, and marketing-vs-action conflicts.
    - Guarded or non-Latin-script messages stay `UNCERTAIN` or set `canRefineWithModel = false`.
@@ -42,10 +93,10 @@ All notification state mutations execute on one single background thread (`attun
    - [`SemanticIntentHead.kt`](./src/main/java/app/attune/attunenative/notification/SemanticIntentHead.kt) applies temperature-scaled 6-class linear softmax gated by confidence (`>= 0.55`), top-two margin (`>= 0.25`), and OOD support cosine similarity (`>= 0.30`).
    - [`NotificationSemanticFusion.kt`](./src/main/java/app/attune/attunenative/notification/NotificationSemanticFusion.kt) ensures scope guards outrank embeddings, model disagreements abstain, and model outputs cannot invent safety/urgency without current-message evidence.
 
-### 1.4 Score Precedence & Collision Order
+### 3.4 Score Precedence & Collision Order
 [`NotificationRanking.kt`](./src/main/java/app/attune/attunenative/notification/NotificationRanking.kt) (`NotificationScorer.scoreGuarded` + `score` + `withGuardedFloor`) evaluates signals in strict order:
 
-1. **Base & Prior (`score`)**: `base = (NEUTRAL 50 + senderTier.points + messagePoints + appPoints).coerceIn(0, 100)`. `appPoints` (`SOCIAL -8`, `SHOPPING -10`) is forced to `0` when `understanding.hasStrongSignal` is true, and `MessageUnderstanding` only retains explainable cues compatible with the confirmed semantic intent.
+1. **Base & Prior (`score`)**: `base = (NEUTRAL 50 + senderTier.points + messagePoints + appPoints).coerceIn(0, 100)` using `SenderTier` (`FAMILY +18`, `CLOSE +12`, `CLASS +8`, `WORK +8`, `UNKNOWN 0`) and `SourceAppCategory` (`SOCIAL -8`, `SHOPPING -10`; forced to `0` when `understanding.hasStrongSignal` is true). `MessageUnderstanding` only retains explainable cues compatible with the confirmed semantic intent.
 2. **Bounded History (`score`)**: `beforeRule = (base + personal.points.coerceIn(-20, 20)).coerceIn(0, 100)`, using 30-day half-life decayed feedback (`(positive - negative) / (mass + 2.0)`, 60/40 conversation/sender blend, `MAX_EVENTS = 20` per history window, idempotent per `entryId`).
 3. **User `ChatRule` (`score`)**:
    - `ALWAYS_PRIORITY`: `max(beforeRule, 90)`.
@@ -53,7 +104,7 @@ All notification state mutations execute on one single background thread (`attun
 4. **Live Interruption Context (`withGuardedFloor`)**: `adjustment = 0` when `strong`; otherwise `-10` if `context.suppressing`, `+4` if `interruptibilityScore >= 75`, else `0`. Applied as `adjusted = (points + adjustment).coerceIn(0, 100)`. Because `adjustment` runs after `ALWAYS_PRIORITY`, casual chat pinned to `ALWAYS_PRIORITY` settles at `80` while busy.
 5. **Semantic Safety/Urgency Floor (`withGuardedFloor`, applied LAST)**: `result = max(floor, adjusted)` where `floor` is `90` (`SAFETY_CRITICAL`), `65` (`strong`), `42` (non-strong `ACTION_REQUIRED`), or `0`. Applying the floor last guarantees busy context cannot push `SAFETY_CRITICAL` below `90` or push non-strong `ACTION_REQUIRED` under `QUIET` below `42` (and thus out of digest `<= 35`).
 
-### 1.5 Adaptation, Feedback Drift & Privacy Contract
+### 3.5 Adaptation, Feedback Drift & Privacy Contract
 - [`NotificationAdaptationPolicy`](./src/main/java/app/attune/attunenative/notification/NotificationAdaptation.kt):
   - `REPOST_ATTUNE`: `score >= 60`, certain meaning, `canPostAttuneNotification`, `hasOpenOriginalFallback`, priority channel enabled. Posts on `attune_priority` (or silent `attune_priority_quiet` during 60 s cooldown) and cancels source with rollback if `cancelSource` fails.
   - `CANCEL_TO_DIGEST`: `score <= 35`, `confidence >= 0.4`, certain meaning, digest channel enabled. Upserts `HELD` entry, updates `attune-digest`, and cancels source with rollback on failure.
@@ -66,7 +117,30 @@ All notification state mutations execute on one single background thread (`attun
 
 ---
 
-## 2. Testing Suites Approach
+## 4. Native Bridge & UI (`AttuneNativeModule` -> `notify.tsx`)
+
+### 4.1 Expo Module API Surface ([`AttuneNativeModule.kt`](../AttuneNativeModule.kt))
+- **Live Events**: `onNotificationRanked`, `onInboxChanged`, `onNativeStatusChanged`.
+- **Inbox & Records**: `getInbox(limit)`, `getNotificationRecords(limit)`, `deleteNotificationRecord(id)`, `clearNotificationRecords()`, `setNotificationAdaptationEnabled(enabled)`, `getNotificationHealth()`.
+- **Notification Actions**: `openNotification(id)`, `replyToNotification(id, text)`, `markNotificationRead(id)`, `submitNotificationFeedback(id, feedback)`.
+- **People & Learning**: `getPeople()`, `setConversationTier(key, tier)`, `setConversationRule(key, rule)`, `clearNotificationLearning()`.
+- **Hydration Concurrency Guard ([`nativeHydration.ts`](../../../../src/state/nativeHydration.ts))**: Tracks `inboxReadGeneration` so an out-of-order snapshot read cannot overwrite newer live `onNotificationRanked` events.
+
+### 4.2 User Interface ([`notify.tsx`](../../../../src/app/feature/notify.tsx))
+- **Setup & Health**: `FeatureHero` grant flow (`ACTION_NOTIFICATION_LISTENER_SETTINGS`) and `HealthCard` listing exact permission/channel issues with one-tap `Fix in settings` actions and `Last notification seen ...` timestamp.
+- **Triage Sections**:
+  - `Priority now`: Elevated messages (`Open`, inline `Reply`, `Mark read`, `Delete`) with expandable `"Why?"` breakdown (`SenderTier`, semantic intent/source/confidence, score components).
+  - `Held for later`: Confidently digested noise grouped by source app with expandable lists and per-app `Clear all (N)`, `Open`, `Important`, and `Delete`.
+  - `Left in place`: Unmodified source notifications with plain-language `KEEP_REASON` explanation, score, and `Important` / `Not important` feedback controls (`null` message preview preserved after process restart).
+  - `Recently handled`: Settled alerts labelled by real outcome (`Opened`, `Replied`, `Dismissed`, `Read in the app`).
+- **Chats, People & Privacy Card**:
+  - Searchable, filterable (`All` / `Always priority` / `Quiet`) per-chat controls for `SenderTier` (`Family`, `Close`, `Class`, `Work`, `None`) and `ChatRule` (`Auto`, `Always priority`, `Quiet`).
+  - Destructive controls with confirmation dialogs: `Reset learning` (`clearNotificationLearning`) and `Delete all notification data` (`clearNotificationRecords`).
+  - Fixed `PrivacyCard`: what is sensed (on-device sender, chat, text), where it stays (Android Keystore AES-256-GCM encrypted store, 7-day retention; derived score history only), and what never happens (no upload, logging, or sharing).
+
+---
+
+## 5. Testing Suites Approach & Evaluation
 
 Priority Inbox verifies across four automated layers (`11` Priority Inbox Vitest tests inside the `191`-test mobile TypeScript suite, `201` Kotlin JUnit/Robolectric test executions across `18` classes in `17` files, `6` Android instrumented tests across `4` classes, and an `8`-check adb E2E script).
 
@@ -118,7 +192,7 @@ Priority Inbox verifies across four automated layers (`11` Priority Inbox Vitest
   - **Conservative by design (Usefulness vs Safety)**: On this adversarial held-out set, the system showed **no observed false suppression in `15` urgent cases** (`0/15`, one-sided 95% Clopper-Pearson upper bound `~18.1%`) and **no observed false promotion in `13` low-priority cases** (`0/13`, one-sided 95% Clopper-Pearson upper bound `~20.6%`), with `23/32` (`71.9%`) failing open via semantic abstention and only `3/32` actively adapted (`2/15` urgent elevated, `1/4` promotions digested). The gap between internal dev recall (`>= 0.95`) and held-out elevation (`2/15`) reflects rules tuned to explicit academic schedule/safety syntax rather than unkeyworded implicit prose; **this prototype is locked as conservative by design and does not claim general urgent recall beyond explicit college/safety patterns**. Its safety assurance rests on the structural guards, `KEEP_ORIGINAL` defaults, and semantic floors rather than small-sample statistics.
 
 #### Python Reference Suite (`models/notification/test_intent_head.py`)
-- [`test_intent_head.py`](../../../../../models/notification/test_intent_head.py) verifies SHA-256 binding between `intent_head.json`, `manifest.json`, and `intent_head_golden.json`, finite tensor bounds, unit-norm supports, and Python/ONNX Runtime parity for the exported `train_intent_head.py` reference (`1e-5` tolerance). Requires Python dependencies from `models/notification/requirements-intent-head.txt` (`numpy`, `onnxruntime`); note that plain system `python3` without `onnxruntime` installed fails with `ModuleNotFoundError: No module named 'onnxruntime'`.
+- [`test_intent_head.py`](../../../../../models/notification/test_intent_head.py) verifies SHA-256 binding between `intent_head.json`, `manifest.json`, and `intent_head_golden.json`, finite tensor bounds, unit-norm supports, and Python/ONNX Runtime parity for the exported `train_intent_head.py` reference (`1e-5` tolerance).
 
 ### Layer 3: Android Instrumented Tests (`4` classes, `6` tests on API 35 `attune_api35` ARM64 Emulator)
 Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.package=app.attune.attunenative.notification`:
@@ -148,7 +222,7 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 
 ---
 
-## 3. Risk-to-Test Traceability Matrix
+## 6. Risk-to-Test Traceability Matrix
 
 | Stated Risk | Design Invariant / Control | Verifying Test(s) | Residual Risk |
 |---|---|---|---|
@@ -165,7 +239,7 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 
 ---
 
-## 4. Running the Suites
+## 7. Running the Suites
 
 - **Full 4-layer suite with emulator setup/boot (recommended)**:
   ```bash
@@ -188,7 +262,7 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 
 ---
 
-## 5. Verified Run Results (`2026-12-07`)
+## 8. Verified Run Results (`2026-12-07`)
 
 - **Tested Git Commit**: `20eee2341d620bab0ea5df607dfafddec0d57a01`
 - **Tested Debug APK (`app-debug.apk`) SHA-256**: `d98251cdb2036bd3fb87db303bf9e40b56d06c843d4e23202a24ffcef2edac70`
@@ -207,4 +281,3 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 | `models/notification/test_intent_head.py` | Clean Python venv (`requirements-intent-head.txt`) | **5 passed, 0 failed** | `Ran 5 tests in 0.014s`, `OK`; verifies SHA-256 binding (`intent_head.json`, `manifest.json`, `intent_head_golden.json`) and Python/ONNX Runtime `intent_head_golden.json` numerical parity (`onnxruntime==1.23.2`, `numpy==2.3.4`) |
 | Physical OEM / API 24–34 & 36 devices | Real phones | **Manual checklist only** | Covered by [`PRIORITY_INBOX_DEVICE_TESTS.md`](./PRIORITY_INBOX_DEVICE_TESTS.md); not executed in automated CI |
 | Independent clean-checkout CI runner | Remote CI runner | **Not yet run here** | Above checks executed locally by this coding agent on the clean committed tree (`20eee23`) |
-
