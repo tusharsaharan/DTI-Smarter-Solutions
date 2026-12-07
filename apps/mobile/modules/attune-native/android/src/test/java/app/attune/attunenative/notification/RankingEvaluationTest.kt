@@ -141,6 +141,51 @@ class RankingEvaluationTest {
   }
 
   @Test
+  fun guardedPipelineNeverSuppressesImportantOrAmbiguousMessages() {
+    val guardedResults = corpus.map { case ->
+      val rules = CollegeNotificationContext.refine(case.text, NotificationMeaningAnalyzer.analyze(case.text))
+      val meaning = NotificationSemanticFusion.combine(rules, null)
+      val score = scorer.scoreGuarded(
+        meaning = meaning,
+        text = case.text,
+        tier = case.tier,
+        personal = PersonalSignal.NONE,
+        rule = ChatRule.AUTO,
+        app = SourceAppCategory.of(case.packageName),
+        context = NotificationContextSignal()
+      )
+      val action = NotificationAdaptationPolicy.decide(
+        NotificationAdaptationInput(
+          score = score.points,
+          isSelfNotification = false,
+          isOngoing = false,
+          hasContent = true,
+          hasOpenOriginalFallback = true,
+          canPostAttuneNotification = true,
+          interpretationCertain = !meaning.abstain && case.text.isNotBlank(),
+          confidence = score.confidence
+        )
+      ).action
+      case to action
+    }
+    val falseSuppressed = guardedResults.filter { it.first.label == Label.MUST_ALERT && it.second == NotificationAdaptationAction.CANCEL_TO_DIGEST }
+    val falseAlerts = guardedResults.filter { it.first.label == Label.MUST_NOT_ALERT && it.second == NotificationAdaptationAction.REPOST_ATTUNE }
+    val ambiguousHidden = guardedResults.filter { it.first.label == Label.AMBIGUOUS && it.second == NotificationAdaptationAction.CANCEL_TO_DIGEST }
+    val important = guardedResults.filter { it.first.label == Label.MUST_ALERT }
+    val noise = guardedResults.filter { it.first.label == Label.MUST_NOT_ALERT }
+    val recall = important.count { it.second == NotificationAdaptationAction.REPOST_ATTUNE }.toDouble() / important.size
+    val noiseHeld = noise.count { it.second == NotificationAdaptationAction.CANCEL_TO_DIGEST }.toDouble() / noise.size
+    println("Guarded rule-only evaluation: recall=%.2f noiseHeld=%.2f".format(recall, noiseHeld))
+
+    assertEquals("guarded pipeline hid important messages: ${falseSuppressed.map { it.first.text }}", 0, falseSuppressed.size)
+    assertEquals("guarded pipeline alerted on noise: ${falseAlerts.map { it.first.text }}", 0, falseAlerts.size)
+    assertEquals("guarded pipeline hid ambiguous messages: ${ambiguousHidden.map { it.first.text }}", 0, ambiguousHidden.size)
+    // Without the ONNX semantic model, promotions/greetings with canRefineWithModel=true abstain (noiseHeld=0),
+    // while anchored college schedules and explicit urgent requests still alert without a model.
+    assertTrue("guarded rule-only recall $recall below baseline 0.24", recall >= 0.24)
+  }
+
+  @Test
   fun everyAmbiguousMessageIsMarkedUncertainOrMidBand() {
     corpus.filter { it.label == Label.AMBIGUOUS }.forEach { case ->
       val score = scorer.score(RankingInput(MessageAnalyzer.analyze(case.text), appCategory = SourceAppCategory.of(case.packageName)))

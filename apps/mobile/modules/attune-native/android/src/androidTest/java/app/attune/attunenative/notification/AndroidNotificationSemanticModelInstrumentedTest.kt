@@ -34,9 +34,16 @@ class AndroidNotificationSemanticModelInstrumentedTest {
       )
 
       val contextual = model.inferContextual("Please?", listOf("Send me the signed viva form before 5pm"))
-      if (contextual != null) {
-        assertTrue(contextual.contextual)
-      }
+      assertNotNull("Expected contextual continuation match", contextual)
+      assertTrue(contextual!!.contextual)
+
+      val hinglish = model.infer("Assignment aaj raat tak submit karna hai")
+      assertNotNull("Expected Hinglish deadline match", hinglish)
+      assertTrue(
+        "Expected ACTION_REQUIRED or TIME_SENSITIVE for Hinglish deadline, got ${hinglish!!.intent}",
+        hinglish.intent == NotificationIntent.ACTION_REQUIRED ||
+          hinglish.intent == NotificationIntent.TIME_SENSITIVE
+      )
     } finally {
       model.close()
     }

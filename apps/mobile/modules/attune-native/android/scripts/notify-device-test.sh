@@ -10,15 +10,29 @@ set -euo pipefail
 APP="app.attune.phone"
 LISTENER="$APP/app.attune.attunenative.notification.AttuneNotificationListenerService"
 
+sh_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 post() { # post <tag> <conversation> <who> <text>
-  adb shell cmd notification post -S messaging --conversation "'$2'" --message "'$3:$4'" "$1" "'$4'" >/dev/null
+  local q_tag q_conv q_msg q_text
+  q_tag=$(sh_quote "$1")
+  q_conv=$(sh_quote "$2")
+  q_msg=$(sh_quote "$3:$4")
+  q_text=$(sh_quote "$4")
+  adb shell "cmd notification post -S messaging --conversation $q_conv --message $q_msg $q_tag $q_text" >/dev/null
 }
 
 state() {
   echo "── Attune notifications currently shown ──"
   adb shell dumpsys notification | grep -E "NotificationRecord.*pkg=$APP" || echo "(none)"
   echo "── Listener binding ──"
-  adb shell dumpsys notification | grep -A4 "Live notification listeners" | grep -i attune || echo "Attune listener NOT bound"
+  adb shell dumpsys notification | awk '
+    /Live notification listeners|Enabled listeners/ { in_section=1; next }
+    in_section && /^[[:space:]]*$/ { in_section=0 }
+    in_section && /^[^[:space:]]/ && !/^[[:space:]]/ { in_section=0 }
+    in_section { print }
+  ' | grep -i "$APP" || echo "Attune listener NOT bound"
 }
 
 burst() {
@@ -36,7 +50,7 @@ restart() {
   echo "Posting a message to hold, then crashing the app process."
   post restart "Promo test" "Shop" "FLAT 60% OFF ends tonight, use code SALE"
   sleep 2
-  adb shell am crash "$APP" || adb shell am kill "$APP"
+  adb shell am crash "$APP" >/dev/null 2>&1 || adb shell am kill "$APP" >/dev/null 2>&1 || true
   sleep 5
   echo "Expect: the listener is re-bound by Android, the held message is still in the summary, and"
   echo "        opening Attune > Priority Inbox still shows its text (encrypted inbox survived)."
