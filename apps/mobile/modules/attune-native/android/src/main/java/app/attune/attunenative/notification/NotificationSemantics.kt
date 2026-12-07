@@ -80,7 +80,7 @@ object NotificationMeaningAnalyzer {
   private val imminence = phrases("right now", "straight away", "in a minute", "in one minute", "in five minutes", "in ten minutes", "in two minutes", "within minutes", "before it closes", "last chance to submit", "aaj raat tak")
   private val pastPhrases = phrases("last night", "last week", "last month", "used to", "had an emergency", "was an emergency", "was urgent", "was cancelled", "was canceled", "ho chuka", "ho chuki")
   private val hypothetical = phrases("what if", "imagine if", "suppose", "for example", "example of", "if someone", "if you ever", "in case of", "agar kabhi")
-  private val hypotheticalCueWords = setOf("if", "agar", "tutorial", "hypothetical", "notes", "tension")
+  private val hypotheticalCueWords = setOf("if", "agar", "tutorial", "hypothetical", "notes", "tension", "meme", "memes", "studying")
   private val promotions = phrases("buy now", "shop now", "flash sale", "sale ends", "limited time offer", "limited period offer", "discount code", "coupon code", "get cashback", "claim your prize", "win a prize", "special offer", "offer ends")
   private val acknowledgments = phrases("thank you", "thanks", "good morning", "good night", "photo shared", "sent a photo", "sent a sticker", "sent a gif", "happy birthday", "shukriya", "dhanyavaad")
 

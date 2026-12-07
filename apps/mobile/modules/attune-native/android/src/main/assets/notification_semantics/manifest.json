@@ -9,7 +9,7 @@
   "note": "Frozen multilingual encoder with six-class local linear head. Temperature/confidence/margin/OOD gates calibrated on disjoint synthetic families; abstain outside coverage. Confidence is not established real-notification accuracy.",
   "files": {
     "encoder.onnx": {
-      "sha256": "a9d85c6a6a348524eb3ad1215743744b60758328e55bf5745aec0db9a8e2201b",
+      "sha256": "dbbb207ac523211e7adf71f32caf0d402f9f51a139dceb3d53f1389d9cf012ee",
       "bytes": 135562496
     },
     "references.json": {
@@ -21,12 +21,12 @@
       "bytes": 995526
     },
     "intent_head.json": {
-      "sha256": "973228d4cea850cc053f46aad9b4171a4300a21848cbc5752dc99dd2e83376df",
-      "bytes": 645433
+      "sha256": "7559927b45a4b309a95a1597e82a71b470eb2e8f8a1c8332cc7ac3b51829f5ea",
+      "bytes": 677628
     },
     "ranker_head.json": {
-      "sha256": "a2ab4374b9fbd0c80e46dc3c595cad9c61f82af4b149ef198fcc0f2bd0cb4153",
-      "bytes": 8321
+      "sha256": "aa6835b0f12057270a81016acb28a2e686ef2adf198aa0239d0697101bc7f4e8",
+      "bytes": 8248
     }
   }
 }

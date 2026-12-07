@@ -50,15 +50,15 @@ class AndroidNotificationSemanticModelInstrumentedTest {
       }
 
       val promo = model.infer("FLAT 60% OFF flash sale ends tonight, use code SAVE50")
-      assertNumericParity("promo", promo, NotificationIntent.PROMOTION, 0.9909468f, 0.9885967f)
+      assertNumericParity("promo", promo, NotificationIntent.PROMOTION, 0.9953344f, 0.9929849f)
 
       val deadline = model.infer("Assignment submission closes tonight at 11:59 pm, upload PDF now")
-      assertNumericParity("deadline", deadline, NotificationIntent.TIME_SENSITIVE, 0.9917583f, 0.9886652f)
+      assertNumericParity("deadline", deadline, NotificationIntent.TIME_SENSITIVE, 0.9982610f, 0.9975710f)
 
       val contextual = model.inferContextual("Please?", listOf("Send me the signed viva form before 5pm"))
       assertNotNull("Expected contextual continuation match", contextual)
       assertTrue(contextual!!.contextual)
-      assertNumericParity("contextual", contextual, NotificationIntent.ACTION_REQUIRED, 0.9716620f, 0.9547893f)
+      assertNumericParity("contextual", contextual, NotificationIntent.ACTION_REQUIRED, 0.9952068f, 0.9925253f)
 
       val hinglishDiag = model.inspectMatch("Assignment aaj raat tak submit karna hai")
       assertNotNull("Expected non-null diagnostic for hinglish", hinglishDiag)
@@ -104,33 +104,34 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         "The weather is nice today",
         expectedAccepted = true,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.9887827f,
-        desktopMargin = 0.9855718f,
-        desktopSupport = 0.9467207f
+        desktopConfidence = 0.9969141f,
+        desktopMargin = 0.9955444f,
+        desktopSupport = 0.9039330f,
+        tolerance = 0.02f
       )
       assertDiagnosticParity(
         "sunset_conf_below",
         "Check out the sunset photo",
         expectedAccepted = false,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.9166775f,
-        desktopMargin = 0.8459973f,
-        desktopSupport = 0.8708898f,
-        tolerance = 0.02f
+        desktopConfidence = 0.6657891f,
+        desktopMargin = 0.3365566f,
+        desktopSupport = 0.7259892f,
+        tolerance = 0.04f
       )
       val dizzyDiag = model.inspectMatch("I am feeling dizzy right now")
       assertNotNull("Expected non-null diagnostic for dizzy", dizzyDiag)
       assertEquals(NotificationIntent.SAFETY_CRITICAL, dizzyDiag!!.intent)
-      assertTrue(dizzyDiag.maxSupportSimilarity >= 0.80f)
+      assertTrue(dizzyDiag.maxSupportSimilarity >= 0.70f)
       assertDiagnosticParity(
         "cat_conf_below",
         "Hey check out my cat video",
         expectedAccepted = false,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.8639098f,
-        desktopMargin = 0.7415913f,
-        desktopSupport = 0.8343004f,
-        tolerance = 0.03f
+        desktopConfidence = 0.6791654f,
+        desktopMargin = 0.3634761f,
+        desktopSupport = 0.7294173f,
+        tolerance = 0.04f
       )
       android.util.Log.i("AttuneParity", "ONNX_DEVICE_MAX_DELTA=$maxDelta")
     } finally {

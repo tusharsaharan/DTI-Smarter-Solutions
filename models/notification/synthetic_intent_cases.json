@@ -580,6 +580,70 @@
       "expected": "ACTION_REQUIRED"
     },
     {
+      "id": "train_action_required_medical_and_errand_0",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "en",
+      "text": "Please pick up the prescribed medicine on your way home right now.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_1",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "en",
+      "text": "Can you call me back immediately regarding the hospital deposit?",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_2",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "en",
+      "text": "Bring your original mark sheets to the verification desk tomorrow.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_3",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "en",
+      "text": "Please approve the pending payment request before the window closes.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_4",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "hinglish",
+      "text": "Aate waqt prescribed dawai urgent le aana please.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_5",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "hinglish",
+      "text": "Hospital ke kaam se mujhe abhi wapas call karo.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_6",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "hinglish",
+      "text": "Kal verification desk par original marksheets lekar aana.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_medical_and_errand_7",
+      "split": "train",
+      "family": "action_required_medical_and_errand",
+      "language": "hinglish",
+      "text": "Window band hone se pehle pending payment approve kar do.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
       "id": "train_safety_critical_active_medical_0",
       "split": "train",
       "family": "safety_critical_active_medical",
@@ -1729,6 +1793,134 @@
       "family": "time_sensitive_bank_otp_expiry",
       "language": "hinglish",
       "text": "Security alert: yeh login attempt abhi confirm karo.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_0",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "en",
+      "text": "Your metro train departs from platform three in four minutes.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_1",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "en",
+      "text": "Flight boarding gate shifted to C12; final call in progress.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_2",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "en",
+      "text": "The delivery rider is waiting outside your apartment gate right now.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_3",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "en",
+      "text": "The campus shuttle leaves from the main gate in five minutes.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_4",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "hinglish",
+      "text": "Metro teen minute mein platform teen se niklegi, jaldi aao.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_5",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "hinglish",
+      "text": "Flight boarding gate C12 ho gaya hai, final call chal rahi hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_6",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "hinglish",
+      "text": "Delivery rider abhi gate ke bahar wait kar raha hai, code batao.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_transit_and_gate_7",
+      "split": "train",
+      "family": "time_sensitive_transit_and_gate",
+      "language": "hinglish",
+      "text": "Campus shuttle paanch minute mein main gate se nikal rahi hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_0",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "en",
+      "text": "Production API is failing with timeouts right now; check service health.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_1",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "en",
+      "text": "Suspicious sign-in detected on your account; secure it immediately.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_2",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "en",
+      "text": "Exposed API credential found in repository; rotate the key now.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_3",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "en",
+      "text": "Database memory hit critical threshold; restart worker nodes immediately.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_4",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "hinglish",
+      "text": "Production API abhi fail ho rahi hai, turant logs check karo.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_5",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "hinglish",
+      "text": "Account par suspicious login dikha hai, abhi password badlo.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_6",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "hinglish",
+      "text": "Repository mein API key leak hui hai, abhi revoke karo.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_security_and_ops_7",
+      "split": "train",
+      "family": "time_sensitive_security_and_ops",
+      "language": "hinglish",
+      "text": "Database server down hone wala hai, service turant restart karo.",
       "expected": "TIME_SENSITIVE"
     },
     {

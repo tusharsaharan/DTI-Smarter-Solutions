@@ -11,7 +11,7 @@ import java.util.Locale
 object CollegeNotificationContext {
   const val EMAIL_CANCELLATION = "college_email_cancellation_notice"
   private val shortEmailCancellation = Regex("^(?:class|lecture|lab|viva|exam|practical|interview|appointment|placement)\\s+(?:is\\s+)?cancel(?:led|ed)?[.!]?$", RegexOption.IGNORE_CASE)
-  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing)\\b")
+  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing|practice)\\b")
   private val change = Regex("\\b(?:cancel(?:led|ed)?|reschedul(?:ed|e)|postpon(?:ed|e)|shift(?:ed)?|moved|relocated|chang(?:ed|e)|revised|extended|advanced|preponed|badal|badla|badli)\\b")
   private val cancellation = Regex("\\b(?:cancelled|canceled)\\b|\\bcancel\\s+(?:hai|hoga|hogi|ho\\s+(?:gaya|gayi))\\b")
   private val deadline = Regex("\\b(?:deadline|due|last\\s+(?:date|day)|registration\\s+closes?|submission\\s+closes?)\\b|\\b(?:submit|upload|register|jama)\\b.{0,45}\\b(?:by|before|tak|today|tonight|aaj)\\b")
@@ -37,7 +37,8 @@ object CollegeNotificationContext {
   // These full-body grammars deliberately exclude 'No class rep has announced ...', broad
   // negation, follow-up clauses and double negatives. Only these may cross a negation-scope guard.
   private val noEnglishEvent = Regex("^(?:(?:today|tonight|tomorrow)\\s*[:,]?\\s+)?(?:there\\s+(?:is|will\\s+be)\\s+)?no\\s+(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class(?:es)?|lectures?|labs?|vivas?|exams?|practicals?)(?:\\s+(?:today|tonight|tomorrow))?(?:\\s+at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?)?[.!]*$")
-  private val noHindiEvent = Regex("^(?:aaj|kal)\\s+(?:k[iae]\\s+)?(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class|lecture|lab|viva|exam|practical)\\s+(?:nahi|nahin|nhi)\\s+(?:hai|hogi|hoga|honge)[.!]*$")
+  private val noHindiEvent = Regex("^(?:aaj|kal)\\s+(?:k[iae]\\s+)?(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class|lecture|lab|viva|exam|practical|mock\\s+test)\\s+(?:nahi|nahin|nhi)\\s+(?:hai|hogi|hoga|honge)(?:[,;].*)?[.!]*$")
+  private val contrastTimeReschedule = Regex("\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|baje)\\s+(?:nahi|nahin|nhi)\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|baje)\\b")
   private val guarded = setOf(
     "missing_message_content", "message_exceeds_analysis_window", "forwarded_context_unverified",
     "quoted_context_unverified", "thread_context_needed", "ambiguous_reference",
@@ -64,8 +65,9 @@ object CollegeNotificationContext {
       nonAssertion.containsMatchIn(value) || mixed.containsMatchIn(value) || past.containsMatchIn(value)) return base
 
     val noEvent = noEnglishEvent.matches(value) || noHindiEvent.matches(value)
-    val blocked = base.reasonCodes.any { it in guarded && !(noEvent && it == "negation_scope_needs_context") }
-    if (blocked || (negative.containsMatchIn(value) && !noEvent)) return base
+    val contrastSchedule = contrastTimeReschedule.containsMatchIn(value)
+    val blocked = base.reasonCodes.any { it in guarded && !((noEvent || contrastSchedule) && it == "negation_scope_needs_context") }
+    if (blocked || (negative.containsMatchIn(value) && !noEvent && !contrastSchedule)) return base
 
     val changed = change.containsMatchIn(value)
     val cancelled = noEvent || cancellation.containsMatchIn(value)
