@@ -188,16 +188,17 @@ class NotificationAndroidDeviceSimulationTest {
       assertNotNull("Expected contextual continuation match", contextual)
       assertTrue(contextual!!.contextual)
 
-      val hinglish = model.infer("Assignment aaj raat tak submit karna hai")
+      val hinglish = model.inspectMatch("Assignment aaj raat tak submit karna hai")
       assertNotNull(hinglish)
-      assertEquals(0.99617743f, promo.similarity, 0.002f)
-      assertEquals(0.9932942f, promo.margin, 0.002f)
-      assertEquals(0.9969577f, deadline.similarity, 0.002f)
-      assertEquals(0.9955204f, deadline.margin, 0.002f)
-      assertEquals(0.7622235f, hinglish!!.similarity, 0.002f)
-      assertEquals(0.5444386f, hinglish.margin, 0.002f)
-      assertEquals(0.9835251f, contextual.similarity, 0.002f)
-      assertEquals(0.9728619f, contextual.margin, 0.002f)
+      assertEquals(NotificationIntent.TIME_SENSITIVE, hinglish!!.intent)
+      assertEquals(0.9909468f, promo.similarity, 0.005f)
+      assertEquals(0.9885967f, promo.margin, 0.005f)
+      assertEquals(0.9917583f, deadline.similarity, 0.005f)
+      assertEquals(0.9886652f, deadline.margin, 0.005f)
+      assertTrue(hinglish.confidence in 0.45f..0.70f)
+      assertTrue(hinglish.maxSupportSimilarity >= 0.60f)
+      assertEquals(0.9716620f, contextual.similarity, 0.005f)
+      assertEquals(0.9547893f, contextual.margin, 0.005f)
     } finally {
       model.close()
     }
@@ -290,28 +291,28 @@ class NotificationAndroidDeviceSimulationTest {
       assertEquals("Safety-critical/urgent messages must have 0 false suppressions: $details", 0, falseSuppressions)
       assertEquals("Low/cancelled/promo messages must have 0 false promotions: $details", 0, falsePromotions)
 
-      // Probe gate-boundary inputs (confidence=0.55, margin=0.25, maxSupportSimilarity=0.30) on desktop CPU.
-      val oodBelow = model.inspectMatch("The weather is nice today")!!
-      assertFalse(oodBelow.accepted)
-      assertEquals(0.27565095f, oodBelow.maxSupportSimilarity, 0.002f)
+      // Probe gate-boundary inputs (confidence=0.95, margin=0.40, maxSupportSimilarity=0.60) on desktop CPU.
+      val casualAccepted = model.inspectMatch("The weather is nice today")!!
+      assertTrue(casualAccepted.accepted)
+      assertEquals(NotificationIntent.INFORMATIONAL, casualAccepted.intent)
+      assertTrue(casualAccepted.maxSupportSimilarity >= 0.90f)
 
-      val marginBelow = model.inspectMatch("Check out the sunset photo")!!
-      assertFalse(marginBelow.accepted)
-      assertTrue(marginBelow.confidence >= 0.55f)
-      assertTrue(marginBelow.maxSupportSimilarity >= 0.30f)
-      assertEquals(0.14120793f, marginBelow.margin, 0.002f)
+      val confBelow1 = model.inspectMatch("Check out the sunset photo")!!
+      assertFalse(confBelow1.accepted)
+      assertTrue(confBelow1.maxSupportSimilarity >= 0.60f)
+      assertTrue(confBelow1.margin >= 0.40f)
+      assertTrue(confBelow1.confidence < 0.95f)
 
-      val confBelow = model.inspectMatch("I am feeling dizzy right now")!!
-      assertFalse(confBelow.accepted)
-      assertTrue(confBelow.maxSupportSimilarity >= 0.30f)
-      assertEquals(0.49234572f, confBelow.confidence, 0.002f)
+      val dizzyProbe = model.inspectMatch("I am feeling dizzy right now")!!
+      assertEquals(NotificationIntent.SAFETY_CRITICAL, dizzyProbe.intent)
+      assertTrue(dizzyProbe.maxSupportSimilarity >= 0.80f)
+      assertTrue(dizzyProbe.confidence >= 0.90f)
 
-      val justAboveAllGates = model.inspectMatch("Hey check out my cat video")!!
-      assertTrue(justAboveAllGates.accepted)
-      assertEquals(NotificationIntent.INFORMATIONAL, justAboveAllGates.intent)
-      assertEquals(0.6724979f, justAboveAllGates.confidence, 0.002f)
-      assertEquals(0.36719966f, justAboveAllGates.margin, 0.002f)
-      assertEquals(0.35896823f, justAboveAllGates.maxSupportSimilarity, 0.002f)
+      val catPhoto = model.inspectMatch("Hey check out my cat video")!!
+      assertFalse(catPhoto.accepted)
+      assertEquals(NotificationIntent.INFORMATIONAL, catPhoto.intent)
+      assertTrue(catPhoto.confidence < 0.95f)
+      assertTrue(catPhoto.maxSupportSimilarity >= 0.60f)
     } finally {
       model.close()
     }

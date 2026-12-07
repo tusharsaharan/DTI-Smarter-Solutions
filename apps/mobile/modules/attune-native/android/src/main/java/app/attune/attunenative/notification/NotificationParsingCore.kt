@@ -111,6 +111,8 @@ object NotificationParser {
     val textForScoring = when {
       latestMessage?.isFromUser == true -> ""
       latestMessage != null -> latestMessage.text
+      !isMessage && SourceAppCategory.of(packageName) == SourceAppCategory.EMAIL ->
+        emailTextForScoring(text, bigText)
       else -> {
         val body = text.takeIf { it.isNotBlank() } ?: bigText.orEmpty()
         if (isGroupConversation == true) legacySenderPrefix.matchEntire(body)?.groupValues?.get(2) ?: body else body
@@ -194,6 +196,23 @@ object NotificationParser {
 
   private fun identityKey(kind: String, packageName: String?, value: String): String {
     return stableNotificationId("$kind|${packageName.orEmpty()}|$value")
+  }
+
+  /**
+   * Single-email notifications (e.g. Gmail) place the subject in EXTRA_TEXT and the subject + body
+   * snippet in EXTRA_BIG_TEXT. Combine them without duplicating the subject prefix.
+   */
+  private fun emailTextForScoring(subject: String, bigText: String?): String {
+    val cleanSubject = subject.trim()
+    val cleanBig = bigText?.trim().orEmpty()
+    if (cleanBig.isBlank()) return cleanSubject
+    if (cleanSubject.isBlank()) return cleanBig
+    if (cleanBig.equals(cleanSubject, ignoreCase = true)) return cleanSubject
+    if (cleanBig.startsWith(cleanSubject, ignoreCase = true)) {
+      val remainder = cleanBig.drop(cleanSubject.length).trimStart { it.isWhitespace() || it == ':' || it == '-' }
+      return if (remainder.isBlank() || remainder.equals(cleanSubject, ignoreCase = true)) cleanSubject else cleanBig
+    }
+    return "$cleanSubject\n$cleanBig"
   }
 
 }

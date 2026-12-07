@@ -164,4 +164,35 @@ class NotificationSemanticFusionTest {
       assertTrue(intent.name, "semantic_suggestion_lacks_current_action_evidence" in fused.reasonCodes)
     }
   }
+
+  @Test
+  fun corroboratedHighConfidenceModelElevatesTimeSensitiveOrActionWithoutBypassingGuards() {
+    val unguarded = NotificationMeaningAnalyzer.analyze("Please check slot availability at 4 pm")
+    val elevated = NotificationSemanticFusion.combine(
+      unguarded,
+      SemanticIntentMatch(NotificationIntent.TIME_SENSITIVE, .86f, .35f),
+      corroborated = true
+    )
+    assertEquals(NotificationIntent.TIME_SENSITIVE, elevated.intent)
+    assertFalse(elevated.abstain)
+    assertTrue(elevated.urgency.timeSensitive)
+    assertTrue("semantic_corroborated_match" in elevated.reasonCodes)
+
+    // SAFETY_CRITICAL can never be invented by the model even when corroborated.
+    val blockedSafety = NotificationSemanticFusion.combine(
+      unguarded,
+      SemanticIntentMatch(NotificationIntent.SAFETY_CRITICAL, .99f, .90f),
+      corroborated = true
+    )
+    assertTrue(blockedSafety.abstain)
+
+    // Negation guard still blocks corroborated model predictions.
+    val negated = NotificationMeaningAnalyzer.analyze("Please do not call tomorrow")
+    val blockedNegation = NotificationSemanticFusion.combine(
+      negated,
+      SemanticIntentMatch(NotificationIntent.TIME_SENSITIVE, .95f, .50f),
+      corroborated = true
+    )
+    assertEquals(negated, blockedNegation)
+  }
 }

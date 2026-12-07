@@ -110,7 +110,9 @@ data class NotificationScore(
   val uncertain: Boolean get() = confidence < NotificationScorer.MIN_CONFIDENCE_TO_HOLD
 }
 
-class NotificationScorer {
+class NotificationScorer(
+  private val metaRankerProvider: () -> NotificationMetaRanker? = { null }
+) {
   fun score(signal: NotificationSignal): NotificationScore {
     val senderTier = signal.feedback.senderTierOverride() ?: signal.senderTier
     val base = (senderTier.baseScore + signal.urgency.score).coerceIn(0, 100)
@@ -198,8 +200,27 @@ class NotificationScorer {
       else -> 0
     }
     val input = RankingInput(understood, tier, personal, if (strong && rule == ChatRule.QUIET) ChatRule.AUTO else rule, app)
-    val score = score(input)
-    return score.copy(confidence = if (confirmed == null) 0.0 else maxOf(score.confidence, meaning.confidence.toDouble()))
+    val baseScore = score(input)
+    val ranker = if (confirmed != null) metaRankerProvider() else null
+    val rankedScore = if (ranker != null) {
+      val features = NotificationMetaRanker.buildFeatures(meaning, understood, tier, personal, app)
+      val meta = ranker.predict(features)
+      val constrained = when (input.rule) {
+        ChatRule.AUTO -> meta.score
+        ChatRule.ALWAYS_PRIORITY -> maxOf(meta.score, ALWAYS_PRIORITY_FLOOR)
+        ChatRule.QUIET -> if (strong || understood.hasStrongSignal) meta.score else minOf(meta.score, QUIET_CEILING)
+      }
+      val blended = ((baseScore.points + constrained) / 2.0).toInt().coerceIn(0, 100)
+      baseScore.copy(
+        points = blended,
+        basePoints = maxOf(baseScore.basePoints, blended),
+        reasonCodes = (baseScore.reasonCodes + "meta_ranker_gbdt").distinct(),
+        explanation = baseScore.explanation + ExplanationLine("meta_ranker_gbdt", "Learned priority ranker", blended - baseScore.points)
+      )
+    } else {
+      baseScore
+    }
+    return rankedScore.copy(confidence = if (confirmed == null) 0.0 else maxOf(rankedScore.confidence, meaning.confidence.toDouble()))
       .withGuardedFloor(floor, adjustment, meaning.reasonCodes)
   }
 

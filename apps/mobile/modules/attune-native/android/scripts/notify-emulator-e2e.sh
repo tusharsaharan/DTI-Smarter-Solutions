@@ -146,24 +146,24 @@ ensure_setup() {
 }
 
 test_priority_fallback_without_content_intent() {
-  # Shell-posted notifications have no contentIntent, so Priority Inbox must safely KEEP_ORIGINAL
-  # (missing_open_original_fallback) rather than cancelling a priority message with no way to open it.
+  # Shell-posted notifications have no contentIntent, so Priority Inbox retains the Android
+  # notification (KEEP_ORIGINAL / priority_kept_in_android) while surfacing it in Priority Inbox.
   local tag="e2e-prio-$$"
   post_msg "$tag" "CSE-A Official" "Prof" "Exam hall changed to B-204 tomorrow"
-  check_prio_ranked() { has_shell_tag "$tag" && verify_history_decision "$tag" "KEEP_ORIGINAL" "missing_open_original_fallback"; }
+  check_prio_ranked() { has_shell_tag "$tag" && verify_history_decision "$tag" "KEEP_ORIGINAL" "priority_kept_in_android"; }
   if wait_until 10 check_prio_ranked; then
-    pass "English exam update without contentIntent ranked & safely kept in place (missing_open_original_fallback)"
+    pass "English exam update without contentIntent retained in Android & surfaced (priority_kept_in_android)"
   else
-    fail "English exam update $tag was not kept with missing_open_original_fallback"
+    fail "English exam update $tag was not kept with priority_kept_in_android"
   fi
 
   local tag2="e2e-hinglish-$$"
   post_msg "$tag2" "DBMS Group" "CR" "kal ki class nahi hogi"
-  check_hinglish_ranked() { has_shell_tag "$tag2" && verify_history_decision "$tag2" "KEEP_ORIGINAL" "missing_open_original_fallback"; }
+  check_hinglish_ranked() { has_shell_tag "$tag2" && verify_history_decision "$tag2" "KEEP_ORIGINAL" "priority_kept_in_android"; }
   if wait_until 10 check_hinglish_ranked; then
-    pass "Hinglish class cancellation without contentIntent ranked & safely kept in place (missing_open_original_fallback)"
+    pass "Hinglish class cancellation without contentIntent retained in Android & surfaced (priority_kept_in_android)"
   else
-    fail "Hinglish class cancellation $tag2 was not kept with missing_open_original_fallback"
+    fail "Hinglish class cancellation $tag2 was not kept with priority_kept_in_android"
   fi
 }
 

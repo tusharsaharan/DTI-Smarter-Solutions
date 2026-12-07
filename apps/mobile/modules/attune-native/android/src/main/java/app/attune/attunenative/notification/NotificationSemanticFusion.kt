@@ -2,7 +2,11 @@ package app.attune.attunenative.notification
 
 /** Scope guards win over embedding similarity; uncertain evidence never authorizes suppression. */
 object NotificationSemanticFusion {
-  fun combine(rules: NotificationMeaningEvidence, model: SemanticIntentMatch?): NotificationMeaningEvidence {
+  fun combine(
+    rules: NotificationMeaningEvidence,
+    model: SemanticIntentMatch?,
+    corroborated: Boolean = false
+  ): NotificationMeaningEvidence {
     if (!rules.canRefineWithModel) return rules
     if (model == null) return rules.copy(
       abstain = true, reasonCodes = (rules.reasonCodes + "semantic_model_abstained").distinct()
@@ -28,6 +32,28 @@ object NotificationSemanticFusion {
         abstain = false,
         reasonCodes = (rules.reasonCodes + "contextual_continuation" +
           "semantic_${model.intent.name.lowercase()}" + "semantic_conversation_context").distinct(),
+        source = "on_device_semantic_and_context",
+        canRefineWithModel = false
+      )
+    }
+    // When rules found no safety/negation/past/quote blocker and structural cues corroborate an
+    // unkeyworded message (e.g. email subject+body or positive message signals), allow a strong
+    // non-safety semantic prediction to elevate TIME_SENSITIVE or ACTION_REQUIRED.
+    if (rules.intent == NotificationIntent.UNCERTAIN && corroborated &&
+      model.similarity >= 0.70f && model.margin >= 0.30f &&
+      model.intent in setOf(NotificationIntent.TIME_SENSITIVE, NotificationIntent.ACTION_REQUIRED)) {
+      val urgency = if (model.intent == NotificationIntent.TIME_SENSITIVE) {
+        rules.urgency.copy(timeSensitive = true)
+      } else {
+        rules.urgency
+      }
+      return NotificationMeaningEvidence(
+        intent = model.intent,
+        urgency = urgency,
+        confidence = model.similarity,
+        abstain = false,
+        reasonCodes = (rules.reasonCodes + "semantic_${model.intent.name.lowercase()}" +
+          "semantic_corroborated_match").distinct(),
         source = "on_device_semantic_and_context",
         canRefineWithModel = false
       )

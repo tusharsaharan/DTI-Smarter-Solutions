@@ -42,7 +42,7 @@ object NotificationMeaningAnalyzer {
   private val mentionPattern = Regex("(?<![\\p{L}\\p{N}_])@[\\p{L}\\p{N}_]+")
   private val clockToken = Regex("\\d{1,2}(?:am|pm)?")
 
-  private val urgencyWords = setOf("urgent", "urgently", "asap", "immediately", "emergency", "jaldi", "abhi", "zaroori", "zaruri", "turant", "fauran")
+  private val urgencyWords = setOf("urgent", "urgently", "asap", "immediately", "emergency", "important", "jaldi", "abhi", "zaroori", "zaruri", "turant", "fauran")
   private val negationWords = setOf("no", "not", "never", "nahi", "nahin", "nhi", "mat", "without")
   private val historyWords = setOf("yesterday", "previously", "earlier", "already", "was", "were", "had", "tha", "thi")
   private val currentWords = setOf("now", "still", "again", "abhi", "ab", "currently", "aaj", "today")

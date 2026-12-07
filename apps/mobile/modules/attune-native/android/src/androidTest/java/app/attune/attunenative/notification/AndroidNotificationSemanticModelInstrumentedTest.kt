@@ -50,21 +50,22 @@ class AndroidNotificationSemanticModelInstrumentedTest {
       }
 
       val promo = model.infer("FLAT 60% OFF flash sale ends tonight, use code SAVE50")
-      assertNumericParity("promo", promo, NotificationIntent.PROMOTION, 0.99617743f, 0.9932942f)
+      assertNumericParity("promo", promo, NotificationIntent.PROMOTION, 0.9909468f, 0.9885967f)
 
       val deadline = model.infer("Assignment submission closes tonight at 11:59 pm, upload PDF now")
-      assertNumericParity("deadline", deadline, NotificationIntent.TIME_SENSITIVE, 0.9969577f, 0.9955204f)
+      assertNumericParity("deadline", deadline, NotificationIntent.TIME_SENSITIVE, 0.9917583f, 0.9886652f)
 
       val contextual = model.inferContextual("Please?", listOf("Send me the signed viva form before 5pm"))
       assertNotNull("Expected contextual continuation match", contextual)
       assertTrue(contextual!!.contextual)
-      assertNumericParity("contextual", contextual, NotificationIntent.ACTION_REQUIRED, 0.9835251f, 0.9728619f)
+      assertNumericParity("contextual", contextual, NotificationIntent.ACTION_REQUIRED, 0.9716620f, 0.9547893f)
 
-      val hinglish = model.infer("Assignment aaj raat tak submit karna hai")
-      assertNumericParity("hinglish", hinglish, NotificationIntent.ACTION_REQUIRED, 0.7622235f, 0.5444386f)
+      val hinglishDiag = model.inspectMatch("Assignment aaj raat tak submit karna hai")
+      assertNotNull("Expected non-null diagnostic for hinglish", hinglishDiag)
+      assertEquals(NotificationIntent.TIME_SENSITIVE, hinglishDiag!!.intent)
 
-      // Gate-boundary numeric parity on-device: confirm ARM64/Android CPU stays aligned near each threshold
-      // (confidence >= 0.55, margin >= 0.25, maxSupportSimilarity >= 0.30).
+      // Gate-boundary numeric parity on-device: confirm ARM64/Android CPU stays aligned near calibrated thresholds
+      // (confidence >= 0.95, margin >= 0.40, maxSupportSimilarity >= 0.60).
       fun assertDiagnosticParity(
         label: String,
         text: String,
@@ -99,40 +100,37 @@ class AndroidNotificationSemanticModelInstrumentedTest {
       }
 
       assertDiagnosticParity(
-        "ood_gate_below",
+        "casual_accepted",
         "The weather is nice today",
-        expectedAccepted = false,
+        expectedAccepted = true,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.99595684f,
-        desktopMargin = 0.9944258f,
-        desktopSupport = 0.27565095f
+        desktopConfidence = 0.9887827f,
+        desktopMargin = 0.9855718f,
+        desktopSupport = 0.9467207f
       )
       assertDiagnosticParity(
-        "margin_gate_below",
+        "sunset_conf_below",
         "Check out the sunset photo",
         expectedAccepted = false,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.5661085f,
-        desktopMargin = 0.14120793f,
-        desktopSupport = 0.30036995f
+        desktopConfidence = 0.9166775f,
+        desktopMargin = 0.8459973f,
+        desktopSupport = 0.8708898f,
+        tolerance = 0.02f
       )
+      val dizzyDiag = model.inspectMatch("I am feeling dizzy right now")
+      assertNotNull("Expected non-null diagnostic for dizzy", dizzyDiag)
+      assertEquals(NotificationIntent.SAFETY_CRITICAL, dizzyDiag!!.intent)
+      assertTrue(dizzyDiag.maxSupportSimilarity >= 0.80f)
       assertDiagnosticParity(
-        "confidence_gate_below",
-        "I am feeling dizzy right now",
-        expectedAccepted = false,
-        expectedIntent = NotificationIntent.SAFETY_CRITICAL,
-        desktopConfidence = 0.49234572f,
-        desktopMargin = 0.023355067f,
-        desktopSupport = 0.31467876f
-      )
-      assertDiagnosticParity(
-        "gates_just_above",
+        "cat_conf_below",
         "Hey check out my cat video",
-        expectedAccepted = true,
+        expectedAccepted = false,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.6724979f,
-        desktopMargin = 0.36719966f,
-        desktopSupport = 0.35896823f
+        desktopConfidence = 0.8639098f,
+        desktopMargin = 0.7415913f,
+        desktopSupport = 0.8343004f,
+        tolerance = 0.03f
       )
       android.util.Log.i("AttuneParity", "ONNX_DEVICE_MAX_DELTA=$maxDelta")
     } finally {

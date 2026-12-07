@@ -301,6 +301,36 @@ class NotificationEngineSimulationTest {
     assertFalse(historyJson.contains(secretChat))
   }
 
+  @Test
+  fun gmailInterviewEmailWithSubjectAndBigTextIsElevatedToPriorityInbox() {
+    val engine = newEngine()
+    val openIntent = android.app.PendingIntent.getActivity(
+      context, 99, android.content.Intent(android.content.Intent.ACTION_MAIN).setPackage(context.packageName),
+      android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+    )
+    val notification = android.app.Notification.Builder(context, AttuneNotificationChannels.PRIORITY)
+      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setContentTitle("TUSHAR SAHARAN")
+      .setContentText("IMPORTANT INTERVIEW DETAIL")
+      .setStyle(android.app.Notification.BigTextStyle().bigText("IMPORTANT INTERVIEW DETAIL\nyour interview scheduled tomorrow at 4 pm"))
+      .setContentIntent(openIntent)
+      .build()
+    val sbn = android.service.notification.StatusBarNotification(
+      "com.google.android.gm", "com.google.android.gm", 404, "gmail-interview",
+      0, 0, 0, notification, android.os.Process.myUserHandle(), now
+    )
+    var cancelledSource = false
+    engine.onPosted(sbn, SourceController { cancelledSource = true; true })
+
+    assertTrue(cancelledSource)
+    val entry = engine.inboxList(10).single()
+    assertEquals("PRIORITY", entry["verdict"])
+    assertTrue((entry["score"] as Int) >= NotificationAdaptationPolicy.HIGH_SCORE_THRESHOLD)
+    val record = engine.getRecords(10).single()
+    assertEquals("REPOST_ATTUNE", record["adaptation"])
+    assertEquals("TIME_SENSITIVE", record["semanticIntent"])
+  }
+
   private fun NotificationEngine.getRecords(limit: Int): List<Map<String, Any?>> =
     NotificationEngine::class.java.getDeclaredField("history").let { field ->
       field.isAccessible = true

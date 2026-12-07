@@ -32,6 +32,8 @@ class AndroidNotificationSemanticModel(private val context: Context) : AutoClose
   private var options: OrtSession.SessionOptions? = null
   private var tokenizer: BertWordPieceTokenizer? = null
   private var intentHead: SemanticIntentHead? = null
+  @Volatile var metaRanker: NotificationMetaRanker? = null
+    private set
   private var attempted = false
   private val environment by lazy { OrtEnvironment.getEnvironment() }
 
@@ -79,6 +81,11 @@ class AndroidNotificationSemanticModel(private val context: Context) : AutoClose
         head.getDouble("minimumMargin").toFloat(), head.getDouble("minimumOODSimilarity").toFloat(),
         vectors(head.getJSONArray("supportVectors"))
       )
+      metaRanker = if (files.has("ranker_head.json")) {
+        NotificationMetaRanker.fromJson(verifiedAsset("ranker_head.json", files))
+      } else {
+        null
+      }
       options = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(2)
         setInterOpNumThreads(1)

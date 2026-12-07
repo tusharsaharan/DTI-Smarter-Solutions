@@ -262,4 +262,27 @@ class NotificationParsingContextTest {
     assertEquals("please?", parsed.latestTextForScoring)
     assertEquals("A recent request", parsed.conversationContext.single().text)
   }
+
+  @Test
+  fun emailNotificationsCombineSubjectAndBodyWithoutDuplicatingSubjectPrefix() {
+    val gmailStyle = NotificationParser.parseSnapshot(
+      NotificationExtrasSnapshot(
+        title = "TUSHAR SAHARAN",
+        text = "IMPORTANT INTERVIEW DETAIL",
+        bigText = "IMPORTANT INTERVIEW DETAIL\nyour interview scheduled tomorrow at 4 pm"
+      ),
+      packageName = "com.google.android.gm"
+    )
+    assertEquals("IMPORTANT INTERVIEW DETAIL\nyour interview scheduled tomorrow at 4 pm", gmailStyle.latestTextForScoring)
+
+    val separateBody = NotificationParser.parseSnapshot(
+      NotificationExtrasSnapshot(
+        title = "Placement Cell",
+        text = "IMPORTANT INTERVIEW DETAIL",
+        bigText = "your interview scheduled tomorrow at 4 pm"
+      ),
+      packageName = "com.google.android.gm"
+    )
+    assertEquals("IMPORTANT INTERVIEW DETAIL\nyour interview scheduled tomorrow at 4 pm", separateBody.latestTextForScoring)
+  }
 }

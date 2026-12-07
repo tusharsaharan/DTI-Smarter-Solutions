@@ -51,8 +51,8 @@ class NotificationEngine internal constructor(
   private val history = NativeHistoryStore(historyFile, nowMs = nowMs)
   private val inbox = NotificationInboxStore(EncryptedJsonFile(File(storageDir, INBOX_FILE), cipher), nowMs = nowMs)
   private val people = PersonalizationStore(EncryptedJsonFile(File(storageDir, PEOPLE_FILE), cipher))
-  private val scorer = NotificationScorer()
   private val semanticModel = AndroidNotificationSemanticModel(context)
+  private val scorer = NotificationScorer { semanticModel.metaRanker }
   /** Last audible alert per chat; only touched on the worker thread. */
   private val lastAlertAt = object : LinkedHashMap<String, Long>(64, .75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 256
@@ -250,7 +250,8 @@ class NotificationEngine internal constructor(
     val rules = CollegeNotificationContext.refine(body, NotificationMeaningAnalyzer.analyze(body, prior), isEmail)
     val modelMatch = if (!rules.canRefineWithModel) null
     else if (prior.isEmpty()) semanticModel.infer(body) else semanticModel.inferContextual(body, prior)
-    return NotificationSemanticFusion.combine(rules, modelMatch)
+    val corroborated = isEmail || MessageAnalyzer.analyze(body).signals.any { it.isPositive }
+    return NotificationSemanticFusion.combine(rules, modelMatch, corroborated)
   }
 
   private fun applyAdaptation(
