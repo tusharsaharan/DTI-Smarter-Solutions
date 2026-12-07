@@ -278,19 +278,19 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 
 ## 8. Verified Run Results (`2026-12-07`)
 
-- **Full 4-Layer Verification (`aman`, post-Phase 1–4)**: Ran `./scripts/test-priority-inbox.sh --no-boot`, full `:attune-native:testDebugUnitTest` (`63` classes / `688` tests total; `19` `notification.*` classes / `216` tests), and `models/notification/test_intent_head.py` (`5/5` tests) on the Phase 1–4 tree (`encoder.onnx` + `intent_head.json` + `ranker_head.json` + email/interview parsing & fusion).
-- **Tested Debug APK (`app-debug.apk`) SHA-256**: `1f308198662eb7eb3f734153b64cdadd4d40b059efbe6099d34fab5ee2923ef2`
-- **Tested `androidTest` APK (`attune-native-debug-androidTest.apk`) SHA-256**: `536feef797f5d09a19717c2d9399e0c37382fb99f76944e0afda5b829a915722`
+- **Full 4-Layer Verification (`aman`, post-v2 + 5 rule guards)**: Ran `./scripts/test-priority-inbox.sh --no-boot`, `:attune-native:testDebugUnitTest` (`63` classes / `688` tests total; `19` `notification.*` classes / `216` tests), `models/notification/test_intent_head.py` (`5/5` tests), plus `300`- and `500`-input disjoint unseen stress suites (`0` false suppressions, `0` false promotions across both).
+- **Tested Debug APK (`app-debug.apk`) SHA-256**: `3690a88a143013a29d9710492a206fb2de31fd2353aefde9143abfcd801ed48c`
+- **Tested `androidTest` APK (`attune-native-debug-androidTest.apk`) SHA-256**: `dff6ec8012ca37dd4e80b943a43050a8bc04734cfe9bab1afc865a5b6d4d12c5`
 - **Environment**: Apple Silicon macOS host + `attune_api35` (`arm64-v8a` Android 15 / API 35 emulator) via `./scripts/test-priority-inbox.sh --no-boot`
 
 | Check / Suite | Environment | Result | Notes |
 |---|---|---|---|
-| `npm run check:emoji` | macOS Node v20 | **5 passed, 0 failed** | `0` authored emoji across `387` text files (pinned vocabulary/lockfiles excluded) |
+| `npm run check:emoji` | macOS Node v20 | **5 passed, 0 failed** | `0` authored emoji across `389` text files (pinned vocabulary/lockfiles excluded) |
 | TypeScript (`tsc --noEmit`) | macOS | **Passed** | Exit `0` |
 | Vitest (`vitest run`) | macOS | **27 files / 192 tests passed** | `0` skipped, `0` failed (includes `12` Priority Inbox tests: `9` `notifyMapping` + `3` `nativeHydration.notify`) |
 | ESLint (`expo lint`) | macOS | **Passed** | Exit `0` |
 | Kotlin JVM + Robolectric + Desktop ONNX + LightGBM (`:attune-native:testDebugUnitTest`) | JVM + Robolectric (`sdk` 24–35) + `onnxruntime` CPU | **688 executions passed across 63 classes (216 across 19 `notification.*` classes)** | `0` skipped, `0` failed; includes `51`-case set, held-out `32`-case SHA-256 benchmark (`0` false suppress, `0` false promote), `LightGBM` `ranker_golden.json` `< 1e-4` parity, Gmail interview E2E simulation, and static no-logcat/no-network + `ShadowLog` audit |
-| Android Instrumented (`:attune-native:connectedDebugAndroidTest`, `notification` package) | `attune_api35` (`arm64-v8a` Android 15 emulator) | **6 tests passed across 4 classes** | `0` skipped, `0` failed; includes `AndroidKeyStore` AES-GCM, `REPOST_ATTUNE` direct `contentIntent.isActivity` + `PendingIntent` actions, and on-device ONNX parity across core + boundary probes (**observed `ONNX_DEVICE_MAX_DELTA=0.029444575`**) |
+| Android Instrumented (`:attune-native:connectedDebugAndroidTest`, `notification` package) | `attune_api35` (`arm64-v8a` Android 15 emulator) | **6 tests passed across 4 classes** | `0` skipped, `0` failed; includes `AndroidKeyStore` AES-GCM, `REPOST_ATTUNE` direct `contentIntent.isActivity` + `PendingIntent` actions, and on-device ONNX parity across core + boundary probes (**observed `ONNX_DEVICE_MAX_DELTA=0.07370731`**) |
 | Emulator E2E (`scripts/notify-emulator-e2e.sh`) | `attune_api35` (`arm64-v8a` Android 15 emulator) | **8 passed, 0 failed, 0 skipped** | All 8 checks verified (`adaptation_enabled=true`, listener bound, English & Hinglish `KEEP_ORIGINAL / priority_kept_in_android` retention, promo digest hold, ambiguous keep, process kill rebind + digest survival, forced Doze + `rare` standby bucket) |
 | `models/notification/test_intent_head.py` | Clean Python venv (`models/.venv`) | **5 passed, 0 failed** | `Ran 5 tests in 0.008s`, `OK`; verifies SHA-256 binding (`intent_head.json`, `manifest.json`, `intent_head_golden.json`) and numerical parity |
 | Physical OEM / API 24–34 & 36 devices | Real phones | **Manual checklist only** | Covered by [`PRIORITY_INBOX_DEVICE_TESTS.md`](./PRIORITY_INBOX_DEVICE_TESTS.md); not executed in automated CI |

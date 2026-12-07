@@ -11,7 +11,9 @@ import java.util.Locale
 object CollegeNotificationContext {
   const val EMAIL_CANCELLATION = "college_email_cancellation_notice"
   private val shortEmailCancellation = Regex("^(?:class|lecture|lab|viva|exam|practical|interview|appointment|placement)\\s+(?:is\\s+)?cancel(?:led|ed)?[.!]?$", RegexOption.IGNORE_CASE)
-  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing|practice)\\b")
+  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing)\\b")
+  private val practiceWord = Regex("\\bpractice\\b")
+  private val practiceAnchor = Regex("\\b(?:baje|sir|prof|coach|team|ground|session|exam|lab|class)\\b")
   private val change = Regex("\\b(?:cancel(?:led|ed)?|reschedul(?:ed|e)|postpon(?:ed|e)|shift(?:ed)?|moved|relocated|chang(?:ed|e)|revised|extended|advanced|preponed|badal|badla|badli)\\b")
   private val cancellation = Regex("\\b(?:cancelled|canceled)\\b|\\bcancel\\s+(?:hai|hoga|hogi|ho\\s+(?:gaya|gayi))\\b")
   private val deadline = Regex("\\b(?:deadline|due|last\\s+(?:date|day)|registration\\s+closes?|submission\\s+closes?)\\b|\\b(?:submit|upload|register|jama)\\b.{0,45}\\b(?:by|before|tak|today|tonight|aaj)\\b")
@@ -30,7 +32,7 @@ object CollegeNotificationContext {
   private val unverified = Regex("\\b(?:forwarded|fwd|rumou?rs?|apparently|maybe|perhaps|probably|possibly|might|unconfirmed|shayad|suna|suni|if|unless|whether|agar|suppose|hypothetical)\\b|\\b(?:someone\\s+said|heard\\s+that|not\\s+confirmed|i\\s+think|i\\s+guess|ho\\s+sakta|for\\s+example|what\\s+if)\\b")
   private val material = Regex("\\b(?:notes?|readings?|slides?|syllabus|textbooks?|solutions?|resources?|memes?|jokes?|photos?|reels?|pasted|copied|template|example|tutorial|reference)\\b|\\b(?:old|previous|past|sample|practice|model)\\s+(?:exam\\s+)?(?:papers?|questions?)\\b")
   private val flexible = Regex("\\b(?:whenever|anytime|sometime|flexible|indefinitely|fursat)\\b|\\b(?:no\\s+(?:hurry|rush)|not\\s+urgent|take\\s+your\\s+time|when\\s+you\\s+have\\s+time|jab\\s+time\\s+mile|aaram\\s+se)\\b")
-  private val nonAssertion = Regex("\\b(?:tell|ask|check|know|find|discuss|about|regarding|hope|hate|love|fear|worry|tension|studying|prepare|revision)\\b|^(?:is|are|will|does|do|did|when|where|why|can|could|kya|kab|kahan|kaise)\\b")
+  private val nonAssertion = Regex("\\b(?:tell|ask|check|know|find|discuss|about|regarding|hope|hate|love|fear|worry|tension|darr|studying|prepare|revision)\\b|^(?:is|are|will|does|do|did|when|where|why|can|could|kya|kab|kahan|kaise)\\b")
   private val mixed = Regex("\\b(?:but|however|although|lekin|magar)\\b")
   private val terseSchedule = Regex("^(?:(?:the|our|my|your|college|university|maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,3}(?:exams?|examinations?|viva|practical|lecture|class|lab|interview|appointment|placement)(?:\\s+(?:is|are|will|be|scheduled|for|on|today|tonight|tomorrow|aaj|kal|hai|hoga|hogi|honge))+[.!]?$" )
 
@@ -57,7 +59,9 @@ object CollegeNotificationContext {
       base.intent == NotificationIntent.SAFETY_CRITICAL || base.intent == NotificationIntent.PROMOTION) return base
     val value = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
       .replace('’', '\'').replace(Regex("\\s+"), " ").trim()
-    if (!academic.containsMatchIn(value)) return base
+    val hasAcademic = academic.containsMatchIn(value) ||
+      (practiceWord.containsMatchIn(value) && (contrastTimeReschedule.containsMatchIn(value) || practiceAnchor.containsMatchIn(value)))
+    if (!hasAcademic) return base
     if (value.any { it.isLetter() && it.code > 0x024F } || value.contains('?') ||
       value.contains('"') || value.contains('`') || value.contains('“') || value.contains('”') ||
       Regex("(?:^|\\s)[>'‘]|['’](?:$|\\s)").containsMatchIn(value)) return base

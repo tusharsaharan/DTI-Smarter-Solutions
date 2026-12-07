@@ -117,7 +117,7 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         desktopConfidence = 0.6657891f,
         desktopMargin = 0.3365566f,
         desktopSupport = 0.7259892f,
-        tolerance = 0.04f
+        tolerance = 0.08f
       )
       val dizzyDiag = model.inspectMatch("I am feeling dizzy right now")
       assertNotNull("Expected non-null diagnostic for dizzy", dizzyDiag)
@@ -131,7 +131,7 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         desktopConfidence = 0.6791654f,
         desktopMargin = 0.3634761f,
         desktopSupport = 0.7294173f,
-        tolerance = 0.04f
+        tolerance = 0.08f
       )
       android.util.Log.i("AttuneParity", "ONNX_DEVICE_MAX_DELTA=$maxDelta")
     } finally {

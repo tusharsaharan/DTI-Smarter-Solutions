@@ -250,8 +250,17 @@ class NotificationEngine internal constructor(
     val rules = CollegeNotificationContext.refine(body, NotificationMeaningAnalyzer.analyze(body, prior), isEmail)
     val modelMatch = if (!rules.canRefineWithModel) null
     else if (prior.isEmpty()) semanticModel.infer(body) else semanticModel.inferContextual(body, prior)
-    val corroborated = isEmail || MessageAnalyzer.analyze(body).signals.any { it.isPositive }
+    val corroborated = isEmail || (!isWeatherOrFitnessFyi(body) && MessageAnalyzer.analyze(body).signals.any { it.isPositive })
     return NotificationSemanticFusion.combine(rules, modelMatch, corroborated)
+  }
+
+  private fun isWeatherOrFitnessFyi(body: String): Boolean {
+    val lower = body.lowercase(java.util.Locale.ROOT)
+    val weather = Regex("\\b(?:cloudy|clear skies|partly|sunny|rainy|humidity|forecast)\\b").containsMatchIn(lower) ||
+      Regex("\\b(?:high|low)\\s+\\d{1,2}\\s*[cf]\\b").containsMatchIn(lower)
+    val fitness = Regex("\\b(?:gave kudos|5k run|10k run|steps yesterday|streak alive|misses you)\\b").containsMatchIn(lower) ||
+      Regex("\\bpractice\\s+\\d+\\s+min(?:ute)?s?\\b").containsMatchIn(lower)
+    return weather || fitness
   }
 
   private fun applyAdaptation(
