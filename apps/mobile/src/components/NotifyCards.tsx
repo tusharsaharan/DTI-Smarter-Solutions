@@ -118,12 +118,12 @@ export function NotifyPriorityCard({
       footer={
         <View style={{ gap: space[3] }}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space[2] }}>
-            <NotifySmallButton label="Open" icon={<ExternalLink size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surface} onPress={onOpen} />
+            <NotifySmallButton label="Open" icon={<ExternalLink size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />} fg={c.text} bg={c.surface} onPress={onOpen} haptics={false} />
             {n.canReply && (
-              <NotifySmallButton label="Reply" icon={<Reply size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surface} onPress={() => setReplying((v) => !v)} />
+              <NotifySmallButton label="Reply" icon={<Reply size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />} fg={c.text} bg={c.surface} onPress={() => setReplying((v) => !v)} />
             )}
             {n.canMarkRead && (
-              <NotifySmallButton label="Mark read" icon={<CheckCheck size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surface} onPress={onMarkRead} />
+              <NotifySmallButton label="Mark read" icon={<CheckCheck size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />} fg={c.text} bg={c.surface} onPress={onMarkRead} haptics={false} />
             )}
             <IconDeleteButton onPress={onDelete} />
           </View>
@@ -174,8 +174,8 @@ export function NotifyPriorityCard({
       }
     >
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-        <NotifySmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => onFeedback(true)} />
-        <NotifySmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => onFeedback(false)} />
+        <NotifySmallButton label="Important" icon={<Check size={control.iconSmall} color={a.text} strokeWidth={control.stroke} />} fg={a.text} bg={a.soft} onPress={() => onFeedback(true)} haptics={false} />
+        <NotifySmallButton label="Not important" icon={<X size={control.iconSmall} color={c.textSecondary} strokeWidth={control.stroke} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => onFeedback(false)} haptics={false} />
       </View>
       <NotifyWhyList n={n} />
     </NotifyTile>
@@ -190,8 +190,8 @@ export function NotifyHeldCard({ n, note, onOpen, onImportant, onDelete }: { n: 
     <NotifyTile n={n}>
       {note && <Text variant="caption" color={a.text}>{note}</Text>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], alignItems: 'center' }}>
-        <NotifySmallButton label="Open" fg={c.text} bg={c.surfaceRaised} onPress={onOpen} />
-        <NotifySmallButton label="Important" fg={a.text} bg={a.soft} onPress={onImportant} />
+        <NotifySmallButton label="Open" fg={c.text} bg={c.surfaceRaised} onPress={onOpen} haptics={false} />
+        <NotifySmallButton label="Important" fg={a.text} bg={a.soft} onPress={onImportant} haptics={false} />
         <IconDeleteButton onPress={onDelete} />
       </View>
       <NotifyWhyList n={n} />
@@ -462,11 +462,25 @@ function IconDeleteButton({ onPress }: { onPress: () => void }) {
 }
 
 /** Pill action button adhering to touch target and design token spacing. */
-export function NotifySmallButton({ label, icon, onPress, fg, bg }: { label: string; icon?: ReactNode; onPress: () => void; fg: string; bg: string }) {
+export function NotifySmallButton({
+  label,
+  icon,
+  onPress,
+  fg,
+  bg,
+  haptics = 'tap',
+}: {
+  label: string;
+  icon?: ReactNode;
+  onPress: () => void;
+  fg: string;
+  bg: string;
+  haptics?: 'tap' | 'press' | 'toggle' | false;
+}) {
   return (
     <PressableScale
       onPress={onPress}
-      haptics={false}
+      haptics={haptics}
       accessibilityLabel={label}
       style={{ flexDirection: 'row', alignItems: 'center', gap: space[2], minHeight: control.touchTarget, paddingHorizontal: space[4], borderRadius: radius.pill, backgroundColor: bg }}
     >

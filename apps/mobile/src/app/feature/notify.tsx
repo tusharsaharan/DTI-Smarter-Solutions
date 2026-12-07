@@ -3,7 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { Alert, Linking, TextInput, View } from 'react-native';
 import { Check, ChevronDown, Inbox, Info, Search, Trash, X } from 'lucide-react-native';
 import { control, radius, space, type, useTheme } from '@/theme';
-import { Button, Card, EmptyState, PressableScale, Reveal, Row, Screen, SectionHeader, Text } from '@/ui';
+import { Button, Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
 import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
 import { FeaturePanelButtons, type FeaturePanel } from '@/components/FeaturePanelButtons';
@@ -212,6 +212,10 @@ export default function NotifyScreen() {
   };
 
   const visiblePeople = filteredPeople.slice(0, 30);
+  const seriousHealthIssues = useMemo(
+    () => (health?.issues ?? []).filter((issue) => issue !== 'battery_optimised'),
+    [health],
+  );
 
   return (
     <Screen
@@ -221,6 +225,9 @@ export default function NotifyScreen() {
       hero={<FeatureHero feature="notify" onGrant={grant} />}
       action={<FeatureMenuButton label="Priority Inbox options" open={menuOpen} onPress={() => setMenuOpen(true)} />}
     >
+      {seriousHealthIssues.length > 0 && health && panel !== 'settings' && (
+        <NotifyHealthCard issues={seriousHealthIssues} lastEventAt={health.lastEventAt} />
+      )}
       <Card style={{ gap: space[3] }}>
         <Row title="Priority now" trailing={<Text tabular>{priority.length.toLocaleString()}</Text>} />
         <Row title="Held for later" trailing={<Text tabular>{heldCount.toLocaleString()}</Text>} last />
@@ -336,9 +343,9 @@ export default function NotifyScreen() {
                   {notes[n.id] ? (
                     <Text variant="caption" color={a.text}>{notes[n.id]}</Text>
                   ) : (
-                    <View style={{ flexDirection: 'row', gap: space[2] }}>
-                      <NotifySmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => feedback(n, true)} />
-                      <NotifySmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => feedback(n, false)} />
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
+                      <NotifySmallButton label="Important" icon={<Check size={control.iconSmall} color={a.text} strokeWidth={control.stroke} />} fg={a.text} bg={a.soft} onPress={() => feedback(n, true)} haptics={false} />
+                      <NotifySmallButton label="Not important" icon={<X size={control.iconSmall} color={c.textSecondary} strokeWidth={control.stroke} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => feedback(n, false)} haptics={false} />
                     </View>
                   )}
                 </NotifyTile>
@@ -423,21 +430,32 @@ export default function NotifyScreen() {
                   {visiblePeople.map((p, idx) => (
                     <NotifyPersonRow key={p.key} person={p} last={idx === visiblePeople.length - 1} />
                   ))}
+                  {filteredPeople.length > visiblePeople.length && (
+                    <Text variant="caption" tone="tertiary" style={{ paddingTop: space[3] }}>
+                      Showing {visiblePeople.length} of {filteredPeople.length} chats. Search to find others.
+                    </Text>
+                  )}
                 </View>
               )}
             </View>
           )}
         </Card>
 
+        <PrivacyCard
+          senses="Notification titles, messages, senders and timestamps on this phone."
+          stays="Encrypted locally with Android Keystore for up to 7 days, along with sender/chat rules you choose."
+          never="Raw message text, sender names or chat titles never leave your phone."
+          onWipe={() => confirmClear('all')}
+        />
+
         <Card>
           <View style={{ gap: space[3] }}>
-            <Text variant="title3">Your data</Text>
+            <Text variant="title3">Learning data</Text>
             <Text variant="callout" tone="secondary">
               Deleting a message also clears its learning history.
             </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
               <NotifySmallButton label="Reset learning" fg={c.text} bg={c.surfaceRaised} onPress={() => confirmClear('learning')} />
-              <NotifySmallButton label="Delete all notification data" fg={c.danger} bg={c.surfaceRaised} onPress={() => confirmClear('all')} />
             </View>
           </View>
         </Card>
