@@ -277,4 +277,18 @@ class CollegeNotificationContextTest {
     assertFalse(result.abstain)
     assertTrue(result.urgency.timeSensitive)
   }
+
+  @Test
+  fun mockTestCancelAbhiRoomShiftAndContrastRescheduleAreElevated() {
+    listOf(
+      "Kal ka mock test cancel ho gaya hai, HOD ne bola",
+      "Viva room 102 se 305 shift ho gaya hai, abhi aa jao",
+      "Kal ka practical exam 10 nahi 8 baje subah hoga"
+    ).forEach { text ->
+      val result = refine(text)
+      assertEquals(text, NotificationIntent.TIME_SENSITIVE, result.intent)
+      assertFalse(text, result.abstain)
+      assertTrue(text, result.urgency.timeSensitive)
+    }
+  }
 }

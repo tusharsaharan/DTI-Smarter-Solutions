@@ -195,4 +195,29 @@ class NotificationSemanticFusionTest {
     )
     assertEquals(negated, blockedNegation)
   }
+
+  @Test
+  fun corroboratedAbstainedActionAndUncertainCommercialPromoConfirmCleanly() {
+    val abstainedAction = NotificationMeaningAnalyzer.analyze("Bring original marksheets tomorrow at 9:30 am for verification.")
+    assertEquals(NotificationIntent.ACTION_REQUIRED, abstainedAction.intent)
+    assertTrue(abstainedAction.abstain)
+    val confirmedTimeSensitive = NotificationSemanticFusion.combine(
+      abstainedAction,
+      SemanticIntentMatch(NotificationIntent.TIME_SENSITIVE, .98f, .96f),
+      corroborated = true
+    )
+    assertEquals(NotificationIntent.TIME_SENSITIVE, confirmedTimeSensitive.intent)
+    assertFalse(confirmedTimeSensitive.abstain)
+    assertTrue(confirmedTimeSensitive.urgency.timeSensitive)
+
+    val unguardedPromo = NotificationMeaningAnalyzer.analyze("Flat 70% off End of Reason Sale!")
+    assertEquals(NotificationIntent.UNCERTAIN, unguardedPromo.intent)
+    val confirmedPromo = NotificationSemanticFusion.combine(
+      unguardedPromo,
+      SemanticIntentMatch(NotificationIntent.PROMOTION, .99f, .98f),
+      corroborated = false
+    )
+    assertEquals(NotificationIntent.PROMOTION, confirmedPromo.intent)
+    assertFalse(confirmedPromo.abstain)
+  }
 }

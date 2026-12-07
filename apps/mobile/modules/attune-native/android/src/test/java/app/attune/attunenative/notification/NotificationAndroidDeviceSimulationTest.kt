@@ -191,14 +191,14 @@ class NotificationAndroidDeviceSimulationTest {
       val hinglish = model.inspectMatch("Assignment aaj raat tak submit karna hai")
       assertNotNull(hinglish)
       assertEquals(NotificationIntent.TIME_SENSITIVE, hinglish!!.intent)
-      assertEquals(0.9953344f, promo.similarity, 0.005f)
-      assertEquals(0.9929849f, promo.margin, 0.005f)
-      assertEquals(0.9982610f, deadline.similarity, 0.005f)
-      assertEquals(0.9975710f, deadline.margin, 0.005f)
-      assertTrue(hinglish.confidence in 0.45f..0.85f)
-      assertTrue(hinglish.maxSupportSimilarity >= 0.60f)
-      assertEquals(0.9952068f, contextual.similarity, 0.005f)
-      assertEquals(0.9925253f, contextual.margin, 0.005f)
+      assertEquals(0.9997096f, promo.similarity, 0.005f)
+      assertEquals(0.9995980f, promo.margin, 0.005f)
+      assertEquals(0.9998925f, deadline.similarity, 0.005f)
+      assertEquals(0.9998520f, deadline.margin, 0.005f)
+      assertTrue(hinglish.confidence in 0.90f..1.0f)
+      assertTrue(hinglish.maxSupportSimilarity >= 0.70f)
+      assertEquals(0.9964358f, contextual.similarity, 0.005f)
+      assertEquals(0.9932700f, contextual.margin, 0.005f)
 
       // Long >= 128-token emails blend head and tail windows instead of returning null.
       val longEmailPreamble = List(28) {
@@ -300,27 +300,26 @@ class NotificationAndroidDeviceSimulationTest {
       assertEquals("Safety-critical/urgent messages must have 0 false suppressions: $details", 0, falseSuppressions)
       assertEquals("Low/cancelled/promo messages must have 0 false promotions: $details", 0, falsePromotions)
 
-      // Probe gate-boundary inputs (confidence=0.95, margin=0.40, maxSupportSimilarity=0.60) on desktop CPU.
+      // Probe calibrated OOD + confidence/margin boundaries (conf >= 0.90, margin >= 0.40, support >= 0.70) on desktop CPU.
       val casualAccepted = model.inspectMatch("The weather is nice today")!!
       assertTrue(casualAccepted.accepted)
       assertEquals(NotificationIntent.INFORMATIONAL, casualAccepted.intent)
-      assertTrue(casualAccepted.maxSupportSimilarity >= 0.85f)
+      assertTrue(casualAccepted.maxSupportSimilarity >= 0.70f)
 
-      val confBelow1 = model.inspectMatch("Check out the sunset photo")!!
-      assertFalse(confBelow1.accepted)
-      assertTrue(confBelow1.maxSupportSimilarity >= 0.60f)
-      assertTrue(confBelow1.confidence < 0.95f)
+      val oodEmail = model.inspectMatch("xyz@example.invalid")!!
+      assertFalse(oodEmail.accepted)
+      assertTrue(oodEmail.maxSupportSimilarity < 0.70f)
 
       val dizzyProbe = model.inspectMatch("I am feeling dizzy right now")!!
       assertEquals(NotificationIntent.SAFETY_CRITICAL, dizzyProbe.intent)
       assertTrue(dizzyProbe.maxSupportSimilarity >= 0.70f)
-      assertTrue(dizzyProbe.confidence < 0.95f)
+      assertTrue(dizzyProbe.accepted)
 
       val catPhoto = model.inspectMatch("Hey check out my cat video")!!
       assertFalse(catPhoto.accepted)
       assertEquals(NotificationIntent.INFORMATIONAL, catPhoto.intent)
-      assertTrue(catPhoto.confidence < 0.95f)
-      assertTrue(catPhoto.maxSupportSimilarity >= 0.60f)
+      assertTrue(catPhoto.confidence < 0.90f)
+      assertTrue(catPhoto.maxSupportSimilarity < 0.70f)
     } finally {
       model.close()
     }

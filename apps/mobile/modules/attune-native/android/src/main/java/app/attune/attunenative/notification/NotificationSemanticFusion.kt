@@ -19,7 +19,8 @@ object NotificationSemanticFusion {
     }
     val lowPriority = setOf(NotificationIntent.INFORMATIONAL, NotificationIntent.PROMOTION, NotificationIntent.CANCELLED_OR_RESOLVED)
     if ((rules.intent in lowPriority && rules.intent != model.intent) ||
-      (model.intent in lowPriority && rules.intent != model.intent)) {
+      (model.intent in lowPriority && rules.intent != model.intent &&
+        !(rules.intent == NotificationIntent.UNCERTAIN && model.intent == NotificationIntent.PROMOTION))) {
       return rules.copy(abstain = true, reasonCodes = rules.reasonCodes + "meaning_evidence_disagrees")
     }
     // A short continuation such as "please?" can have no standalone dictionary evidence. A
@@ -45,7 +46,8 @@ object NotificationSemanticFusion {
     // When rules found no safety/negation/past/quote blocker and structural cues corroborate an
     // unkeyworded message (e.g. email subject+body or positive message signals), allow a strong
     // non-safety semantic prediction to elevate TIME_SENSITIVE or ACTION_REQUIRED.
-    if (rules.intent == NotificationIntent.UNCERTAIN && corroborated &&
+    if (rules.intent in setOf(NotificationIntent.UNCERTAIN, NotificationIntent.ACTION_REQUIRED) &&
+      rules.abstain && corroborated &&
       model.similarity >= 0.70f && model.margin >= 0.30f &&
       model.intent in setOf(NotificationIntent.TIME_SENSITIVE, NotificationIntent.ACTION_REQUIRED)) {
       val urgency = if (model.intent == NotificationIntent.TIME_SENSITIVE) {

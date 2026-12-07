@@ -266,5 +266,10 @@ class NotificationSemanticsTest {
     assertTrue(fraudAlert.urgency.explicitUrgency)
     assertTrue(fraudAlert.urgency.timeSensitive)
     assertTrue(fraudAlert.urgency.score > 0)
+
+    val hinglishCountdown = analyze("Sir main gate ke bahar khada hoon, 2 minute mein nikalna hai")
+    assertEquals(NotificationIntent.ACTION_REQUIRED, hinglishCountdown.intent)
+    assertFalse(hinglishCountdown.abstain)
+    assertTrue(hinglishCountdown.urgency.timeSensitive)
   }
 }

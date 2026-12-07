@@ -11,7 +11,7 @@ import java.util.Locale
 object CollegeNotificationContext {
   const val EMAIL_CANCELLATION = "college_email_cancellation_notice"
   private val shortEmailCancellation = Regex("^(?:class|lecture|lab|viva|exam|practical|interview|appointment|placement)\\s+(?:is\\s+)?cancel(?:led|ed)?[.!]?$", RegexOption.IGNORE_CASE)
-  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing)\\b")
+  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|mock\\s+tests?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing)\\b")
   private val practiceWord = Regex("\\bpractice\\b")
   private val practiceAnchor = Regex("\\b(?:baje|sir|prof|coach|team|ground|session|exam|lab|class)\\b")
   private val change = Regex("\\b(?:cancel(?:led|ed)?|reschedul(?:ed|e)|postpon(?:ed|e)|shift(?:ed)?|moved|relocated|chang(?:ed|e)|revised|extended|advanced|preponed|badal|badla|badli)\\b")
@@ -20,7 +20,7 @@ object CollegeNotificationContext {
   private val clock = Regex("\\b(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?\\s*(?:am|pm|baje)\\b|\\b(?:at|by|before|from|until)\\s+(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?\\b|\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b")
   private val clockSpacing = Regex("(?<=\\d)\\s*:\\s*(?=\\d)")
   private val scheduleVerb = Regex("\\b(?:starts?|begins?|scheduled|held|conducted|commences?|shuru|hoga|hogi|honge|hai)\\b")
-  private val directDay = Regex("\\b(?:today|tonight|tomorrow|aaj)\\b")
+  private val directDay = Regex("\\b(?:today|tonight|tomorrow|aaj|abhi)\\b")
   private val tomorrowTypo = Regex("\\b(?:tomrrow|tomorow|tommorow|tommorrow)\\b", RegexOption.IGNORE_CASE)
   private val kal = Regex("\\bkal\\b")
   private val futureHindi = Regex("\\b(?:hai|hoga|hogi|honge|hongee|rahega|rahegi)\\b")
@@ -40,7 +40,7 @@ object CollegeNotificationContext {
   // negation, follow-up clauses and double negatives. Only these may cross a negation-scope guard.
   private val noEnglishEvent = Regex("^(?:(?:today|tonight|tomorrow)\\s*[:,]?\\s+)?(?:there\\s+(?:is|will\\s+be)\\s+)?no\\s+(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class(?:es)?|lectures?|labs?|vivas?|exams?|practicals?)(?:\\s+(?:today|tonight|tomorrow))?(?:\\s+at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?)?[.!]*$")
   private val noHindiEvent = Regex("^(?:aaj|kal)\\s+(?:k[iae]\\s+)?(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class|lecture|lab|viva|exam|practical|mock\\s+test)\\s+(?:nahi|nahin|nhi)\\s+(?:hai|hogi|hoga|honge)(?:[,;].*)?[.!]*$")
-  private val contrastTimeReschedule = Regex("\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|baje)\\s+(?:nahi|nahin|nhi)\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|baje)\\b")
+  private val contrastTimeReschedule = Regex("\\b\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|baje)?\\s+(?:nahi|nahin|nhi)\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm|baje)\\b")
   private val guarded = setOf(
     "missing_message_content", "message_exceeds_analysis_window", "forwarded_context_unverified",
     "quoted_context_unverified", "thread_context_needed", "ambiguous_reference",

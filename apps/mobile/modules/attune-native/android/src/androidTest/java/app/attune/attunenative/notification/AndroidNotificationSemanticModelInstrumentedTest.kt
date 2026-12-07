@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -50,22 +51,22 @@ class AndroidNotificationSemanticModelInstrumentedTest {
       }
 
       val promo = model.infer("FLAT 60% OFF flash sale ends tonight, use code SAVE50")
-      assertNumericParity("promo", promo, NotificationIntent.PROMOTION, 0.9953344f, 0.9929849f)
+      assertNumericParity("promo", promo, NotificationIntent.PROMOTION, 0.9997096f, 0.9995980f)
 
       val deadline = model.infer("Assignment submission closes tonight at 11:59 pm, upload PDF now")
-      assertNumericParity("deadline", deadline, NotificationIntent.TIME_SENSITIVE, 0.9982610f, 0.9975710f)
+      assertNumericParity("deadline", deadline, NotificationIntent.TIME_SENSITIVE, 0.9998925f, 0.9998520f)
 
       val contextual = model.inferContextual("Please?", listOf("Send me the signed viva form before 5pm"))
       assertNotNull("Expected contextual continuation match", contextual)
       assertTrue(contextual!!.contextual)
-      assertNumericParity("contextual", contextual, NotificationIntent.ACTION_REQUIRED, 0.9952068f, 0.9925253f)
+      assertNumericParity("contextual", contextual, NotificationIntent.ACTION_REQUIRED, 0.9964358f, 0.9932700f)
 
       val hinglishDiag = model.inspectMatch("Assignment aaj raat tak submit karna hai")
       assertNotNull("Expected non-null diagnostic for hinglish", hinglishDiag)
       assertEquals(NotificationIntent.TIME_SENSITIVE, hinglishDiag!!.intent)
 
       // Gate-boundary numeric parity on-device: confirm ARM64/Android CPU stays aligned near calibrated thresholds
-      // (confidence >= 0.95, margin >= 0.40, maxSupportSimilarity >= 0.60).
+      // (confidence >= 0.90, margin >= 0.40, maxSupportSimilarity >= 0.70).
       fun assertDiagnosticParity(
         label: String,
         text: String,
@@ -104,35 +105,36 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         "The weather is nice today",
         expectedAccepted = true,
         expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.9969141f,
-        desktopMargin = 0.9955444f,
-        desktopSupport = 0.9039330f,
-        tolerance = 0.02f
+        desktopConfidence = 0.9984317f,
+        desktopMargin = 0.9978504f,
+        desktopSupport = 0.7331739f,
+        tolerance = 0.03f
       )
       assertDiagnosticParity(
-        "sunset_conf_below",
-        "Check out the sunset photo",
+        "ood_email_rejected",
+        "xyz@example.invalid",
         expectedAccepted = false,
-        expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.6657891f,
-        desktopMargin = 0.3365566f,
-        desktopSupport = 0.7259892f,
-        tolerance = 0.08f
+        expectedIntent = NotificationIntent.CANCELLED_OR_RESOLVED,
+        desktopConfidence = 0.9784617f,
+        desktopMargin = 0.9681551f,
+        desktopSupport = 0.5429666f,
+        tolerance = 0.05f
       )
       val dizzyDiag = model.inspectMatch("I am feeling dizzy right now")
       assertNotNull("Expected non-null diagnostic for dizzy", dizzyDiag)
       assertEquals(NotificationIntent.SAFETY_CRITICAL, dizzyDiag!!.intent)
       assertTrue(dizzyDiag.maxSupportSimilarity >= 0.70f)
-      assertDiagnosticParity(
-        "cat_conf_below",
-        "Hey check out my cat video",
-        expectedAccepted = false,
-        expectedIntent = NotificationIntent.INFORMATIONAL,
-        desktopConfidence = 0.6791654f,
-        desktopMargin = 0.3634761f,
-        desktopSupport = 0.7294173f,
-        tolerance = 0.08f
+      val catDiag = model.inspectMatch("Hey check out my cat video")
+      assertNotNull("Expected non-null diagnostic for cat_conf_below", catDiag)
+      assertFalse("Expected cat_conf_below to be rejected", catDiag!!.accepted)
+      assertEquals(NotificationIntent.INFORMATIONAL, catDiag.intent)
+      assertTrue("Expected cat_conf_below below confidence gate", catDiag.confidence < 0.90f)
+      assertTrue("Expected cat_conf_below below margin gate", catDiag.margin < 0.40f)
+      assertTrue(
+        "cat_conf_below support drift: exp=0.6443723 act=${catDiag.maxSupportSimilarity}",
+        abs(catDiag.maxSupportSimilarity - 0.6443723f) <= 0.08f
       )
+      maxDelta = maxOf(maxDelta, abs(catDiag.maxSupportSimilarity - 0.6443723f))
       android.util.Log.i("AttuneParity", "ONNX_DEVICE_MAX_DELTA=$maxDelta")
     } finally {
       model.close()

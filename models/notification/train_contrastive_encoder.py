@@ -40,9 +40,14 @@ def sha(path: Path) -> str:
 def build_contrastive_pairs(train_cases: list[dict], seed: int = SEED) -> list[tuple[str, str, float]]:
     rng = random.Random(seed)
     by_label: dict[str, list[str]] = {}
+    ood_texts: list[str] = []
     for case in train_cases:
-        by_label.setdefault(case["expected"], []).append(case["text"])
+        if case["expected"] == "UNCERTAIN":
+            ood_texts.append(case["text"])
+        else:
+            by_label.setdefault(case["expected"], []).append(case["text"])
     labels = sorted(by_label.keys())
+    all_id_texts = [t for texts in by_label.values() for t in texts]
     examples: list[tuple[str, str, float]] = []
     # Balanced positive + hard negative pairs per training message.
     for label, texts in by_label.items():
@@ -55,6 +60,10 @@ def build_contrastive_pairs(train_cases: list[dict], seed: int = SEED) -> list[t
                 neg_label = rng.choice(other_labels)
                 neg = rng.choice(by_label[neg_label])
                 examples.append((text, neg, 0.0))
+    # Pull OOD/fragment/prompt-injection training inputs orthogonal to all 6 classes.
+    for ood in ood_texts:
+        for id_text in rng.sample(all_id_texts, k=min(6, len(all_id_texts))):
+            examples.append((ood, id_text, 0.0))
     rng.shuffle(examples)
     return examples
 

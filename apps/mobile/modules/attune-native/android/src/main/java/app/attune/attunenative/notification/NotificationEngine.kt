@@ -250,7 +250,9 @@ class NotificationEngine internal constructor(
     val rules = CollegeNotificationContext.refine(body, NotificationMeaningAnalyzer.analyze(body, prior), isEmail)
     val modelMatch = if (!rules.canRefineWithModel) null
     else if (prior.isEmpty()) semanticModel.infer(body) else semanticModel.inferContextual(body, prior)
-    val corroborated = isEmail || (!isWeatherOrFitnessFyi(body) && MessageAnalyzer.analyze(body).signals.any { it.isPositive })
+    val uncorroboratedQuestion = body.trimEnd().endsWith("?") && rules.intent == NotificationIntent.UNCERTAIN
+    val corroborated = !uncorroboratedQuestion &&
+      (isEmail || (!isWeatherOrFitnessFyi(body) && MessageAnalyzer.analyze(body).signals.any { it.isPositive }))
     return NotificationSemanticFusion.combine(rules, modelMatch, corroborated)
   }
 

@@ -81,7 +81,8 @@ object MessageAnalyzer {
 
   private val explicitUrgency = rx(
     "\\b(urgent|urgently|asap|emergency|immediately|right now|right away|sos|critical|important|imp|" +
-      "zaroori|zaruri|jaruri|jaroori|zarori|jaldi|jldi|turant|fatafat|abhi ke abhi|abhi aao|abhi call)\\b"
+      "zaroori|zaruri|jaruri|jaroori|zarori|jaldi|jldi|turant|fatafat|abhi ke abhi|abhi aao|abhi call)\\b|" +
+      "\\b(?:[1-9]|[1-5]\\d|60)\\s*(?:minute|minutes|min|mins)\\s+(?:mein|me)\\b"
   )
   private val noRush = rx(
     "\\b(not urgent|no rush|no hurry|not important|koi jaldi nahi|koi jaldi nhi|jaldi nahi|jaldi nhi|" +

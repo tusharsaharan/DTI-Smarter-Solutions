@@ -138,7 +138,7 @@ def choose_gates(cases, vectors, head):
     options = []
     for minimum_confidence in (.35, .4, .45, .5, .55, .6, .65, .7, .75, .8, .85, .9, .95):
         for minimum_margin in (.05, .1, .15, .2, .25, .3, .4):
-            for minimum_ood in (.15, .2, .25, .3, .35, .4, .45, .5, .55, .6):
+            for minimum_ood in (.15, .2, .25, .3, .35, .4, .45, .5, .55, .6, .65, .7, .75, .8, .85):
                 accepted = (confidence >= minimum_confidence) & (margins >= minimum_margin) & (similarity >= minimum_ood)
                 count = int(accepted.sum())
                 if not count:
@@ -152,7 +152,7 @@ def choose_gates(cases, vectors, head):
         head.update(minimumConfidence=chosen[2], minimumMargin=chosen[3], minimumOODSimilarity=chosen[4])
     else:
         head.update(minimumConfidence=.95, minimumMargin=.4, minimumOODSimilarity=.6)
-    return {"search_candidates": 13 * 7 * 10, "feasible_candidates": len(options), "target_accepted_accuracy": .95, "target_ood_rejection": .9375, "objective": "Maximum in-domain coverage, then accepted accuracy, then stricter gates. Fixed grid; no benchmark tuning."}
+    return {"search_candidates": 13 * 7 * 15, "feasible_candidates": len(options), "target_accepted_accuracy": .95, "target_ood_rejection": .9375, "objective": "Maximum in-domain coverage, then accepted accuracy, then stricter gates. Fixed grid; no benchmark tuning."}
 
 
 def main():
@@ -176,7 +176,7 @@ def main():
             raise ValueError("Asset checksum mismatch: " + name)
     encoder = Encoder(manifest)
     vectors, token_counts, encode_ms = encoder.encode(cases)
-    train_indices = np.asarray([i for i, case in enumerate(cases) if case["split"] == "train"])
+    train_indices = np.asarray([i for i, case in enumerate(cases) if case["split"] == "train" and case["expected"] != "UNCERTAIN"])
     temperature_indices = np.asarray([i for i, case in enumerate(cases) if case["split"] == "temperature"])
     gate_indices = np.asarray([i for i, case in enumerate(cases) if case["split"] == "gates"])
     train_labels = np.asarray([CLASSES.index(cases[i]["expected"]) for i in train_indices])
@@ -187,7 +187,7 @@ def main():
     weights = classifier.coef_.astype(np.float32)
     bias = classifier.intercept_.astype(np.float32)
     supports = []
-    for family in sorted(split_families["train"]):
+    for family in sorted({cases[i]["family"] for i in train_indices}):
         selected = [i for i in train_indices if cases[i]["family"] == family]
         centroid = vectors[selected].mean(axis=0)
         supports.append((centroid / np.linalg.norm(centroid)).astype(np.float32).tolist())

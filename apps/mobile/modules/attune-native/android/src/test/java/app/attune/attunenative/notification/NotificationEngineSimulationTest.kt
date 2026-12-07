@@ -206,6 +206,17 @@ class NotificationEngineSimulationTest {
     val bundleRecord = engine.getRecords(10).first { it["id"] == stableNotificationId(bundled.key) }
     assertEquals("KEEP_ORIGINAL", bundleRecord["adaptation"])
     assertEquals("bundled_original", bundleRecord["adaptationReason"])
+
+    // Unconfirmed questions must stay in original app even with schedule keywords.
+    val question = messagingSbn(
+      tag = "question-1",
+      messages = listOf("Is tomorrow's interview at 3 pm or 4 pm?" to false)
+    )
+    var questionCancelled = false
+    engine.onPosted(question, SourceController { questionCancelled = true; true })
+    assertFalse(questionCancelled)
+    val questionRecord = engine.getRecords(10).first { it["id"] == stableNotificationId(question.key) }
+    assertEquals("KEEP_ORIGINAL", questionRecord["adaptation"])
   }
 
   @Test

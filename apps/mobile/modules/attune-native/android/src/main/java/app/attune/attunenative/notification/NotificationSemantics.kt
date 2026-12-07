@@ -46,7 +46,7 @@ object NotificationMeaningAnalyzer {
   private val negationWords = setOf("no", "not", "never", "nahi", "nahin", "nhi", "mat", "without")
   private val historyWords = setOf("yesterday", "previously", "earlier", "already", "was", "were", "had", "tha", "thi")
   private val currentWords = setOf("now", "still", "again", "abhi", "ab", "currently", "aaj", "today")
-  private val actionWords = setOf("call", "phone", "ring", "send", "submit", "upload", "sign", "bring", "help", "come", "leave", "evacuate", "approve", "pay", "confirm", "reply", "join", "attend", "collect", "pick", "bhejo", "bhejna", "bhej", "jama", "aao", "aana", "bulao", "bachao", "pahucho", "niklo", "karo", "karna", "lena", "dena")
+  private val actionWords = setOf("call", "phone", "ring", "send", "submit", "upload", "sign", "bring", "help", "come", "leave", "evacuate", "approve", "pay", "confirm", "reply", "join", "attend", "collect", "pick", "bhejo", "bhejna", "bhej", "jama", "aao", "aana", "bulao", "bachao", "pahucho", "niklo", "nikalna", "karo", "karna", "lena", "dena")
   private val actionObjects = setOf("form", "assignment", "file", "report", "slides", "document", "application", "invoice", "medicine", "inhaler", "ambulance", "fire", "meeting", "exam", "test", "train", "flight", "bus", "gate", "class", "viva", "interview", "payment", "signature", "approval")
   private val referenceWords = setOf("it", "this", "that", "there", "same", "where", "why", "which", "yes", "no", "okay", "ok", "kahan", "kaha", "kaunsa", "wahi", "ye", "woh", "wo")
   private val replyWords = setOf("yes", "no", "okay", "ok")
@@ -268,7 +268,20 @@ object NotificationMeaningAnalyzer {
     val hypothetical = clause.conditionalContext ||
       (!hasLeadingUrgentAction && if (dangerSpans.isEmpty()) hypotheticalStarts.isNotEmpty() else hypotheticalStarts.any { it <= dangerSpans.minOf { span -> span.start } })
     val deadline = hasDeadline(tokens) && action && !negatedAction && !pastContext
-    val imminent = !pastContext && (matches(tokens, imminence).any { !negated(tokens, it.start, 3) } || tokens.indices.any { tokens[it] in setOf("now", "abhi", "turant") && !negated(tokens, it, 3) && !trailingNegation(tokens, it) } || tokens.windowed(3).withIndex().any { (at, part) -> part[0] in setOf("in", "within", "agle") && part[1].toIntOrNull()?.let { n -> n in 1..60 } == true && part[2] in setOf("minute", "minutes", "min", "mins") && !negated(tokens, at, 3) })
+    val imminent = !pastContext && (matches(tokens, imminence).any { !negated(tokens, it.start, 3) } ||
+      tokens.indices.any { tokens[it] in setOf("now", "abhi", "turant") && !negated(tokens, it, 3) && !trailingNegation(tokens, it) } ||
+      tokens.windowed(3).withIndex().any { (at, part) ->
+        part[0] in setOf("in", "within", "agle") &&
+          part[1].toIntOrNull()?.let { n -> n in 1..60 } == true &&
+          part[2] in setOf("minute", "minutes", "min", "mins") &&
+          !negated(tokens, at, 3)
+      } ||
+      tokens.windowed(3).withIndex().any { (at, part) ->
+        part[0].toIntOrNull()?.let { n -> n in 1..60 } == true &&
+          part[1] in setOf("minute", "minutes", "min", "mins") &&
+          part[2] in setOf("mein", "me") &&
+          !negated(tokens, at, 3)
+      })
     val promotion = matches(tokens, promotions).any { !negated(tokens, it.start, 3) } || (tokens.any { it in setOf("buy", "shop", "order", "claim") } && tokens.any { it in setOf("our", "offer", "sale", "discount", "coupon", "cashback", "prize", "product", "online") })
     val change = tokens.any { it in setOf("changed", "moved", "relocated", "rescheduled", "change", "badal", "badli") } && tokens.any { it in actionObjects || it in setOf("room", "hall", "venue", "location") }
     return ClauseMeaning(action, callbackSpans.isNotEmpty() && !negatedAction, urgent, deadline, imminent, (danger || safetyAction) && !pastContext, resolved, historical, hypothetical, promotion, matches(tokens, flexible).isNotEmpty(), negatedAction, negatedUrgency, change, clause.question,
