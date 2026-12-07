@@ -20,11 +20,14 @@ import app.attune.attunenative.AttuneEventHub
 import app.attune.attunenative.R
 import app.attune.attunenative.history.NativeHistoryStore
 import java.io.File
-import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /** Lets the engine remove a source notification through the bound listener. */
 fun interface SourceController {
@@ -966,8 +969,27 @@ class NotificationEngine internal constructor(
       "workout"
     )
 
-    private val worker: ExecutorService = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-      ArrayBlockingQueue(32), { runnable -> Thread(runnable, "attune-notifications").apply { isDaemon = true } })
+    private const val MAX_QUEUED_POSTS = 32
+    private val sequence = AtomicLong(0L)
+    private val queuedPosts = AtomicInteger(0)
+
+    private class PrioritizedTask(
+      val priority: Int,
+      val order: Long,
+      private val target: Runnable
+    ) : Runnable, Comparable<PrioritizedTask> {
+      override fun run() = target.run()
+      override fun compareTo(other: PrioritizedTask): Int {
+        val byPriority = priority.compareTo(other.priority)
+        return if (byPriority != 0) byPriority else order.compareTo(other.order)
+      }
+    }
+
+    private val worker: ExecutorService = ThreadPoolExecutor(
+      1, 1, 0L, TimeUnit.MILLISECONDS,
+      PriorityBlockingQueue<Runnable>(),
+      { runnable -> Thread(runnable, "attune-notifications").apply { isDaemon = true } }
+    )
 
     @Volatile private var instance: NotificationEngine? = null
 
@@ -979,13 +1001,53 @@ class NotificationEngine internal constructor(
       synchronized(this) { instance = testInstance }
     }
 
-    /** Queue work in order; never throws into the caller (a listener callback must not crash). */
-    fun post(block: () -> Unit): Boolean = runCatching {
-      worker.execute { runCatching(block) }
-      true
-    }.getOrDefault(false)
+    /** Queue background notification work (priority 1); fails open when 32 backlog slots are full. */
+    fun post(block: () -> Unit): Boolean {
+      if (queuedPosts.incrementAndGet() > MAX_QUEUED_POSTS) {
+        queuedPosts.decrementAndGet()
+        return false
+      }
+      val task = PrioritizedTask(priority = 1, order = sequence.getAndIncrement()) {
+        queuedPosts.decrementAndGet()
+        runCatching(block)
+      }
+      return try {
+        worker.execute(task)
+        true
+      } catch (_: Throwable) {
+        queuedPosts.decrementAndGet()
+        false
+      }
+    }
 
-    /** Run on the same ordered thread and wait (used by app calls). */
-    fun <T> serial(block: () -> T): T = worker.submit(Callable { block() }).get(20, TimeUnit.SECONDS)
+    /** Queue user actions or removals (priority 0); bypasses the 32-slot background burst cap. */
+    fun postAction(block: () -> Unit): Boolean {
+      val task = PrioritizedTask(priority = 0, order = sequence.getAndIncrement()) {
+        runCatching(block)
+      }
+      return try {
+        worker.execute(task)
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
+
+    /** Run on the same ordered thread at priority 0 and wait (used by app calls). */
+    fun <T> serial(block: () -> T): T {
+      val future = CompletableFuture<T>()
+      worker.execute(PrioritizedTask(priority = 0, order = sequence.getAndIncrement()) {
+        try {
+          future.complete(block())
+        } catch (t: Throwable) {
+          future.completeExceptionally(t)
+        }
+      })
+      return try {
+        future.get(20, TimeUnit.SECONDS)
+      } catch (e: ExecutionException) {
+        throw (e.cause ?: e)
+      }
+    }
   }
 }

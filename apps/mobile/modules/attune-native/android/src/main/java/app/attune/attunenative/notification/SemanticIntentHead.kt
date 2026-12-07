@@ -3,6 +3,14 @@ package app.attune.attunenative.notification
 import kotlin.math.exp
 import kotlin.math.sqrt
 
+internal data class SemanticMatchDiagnostic(
+  val intent: NotificationIntent,
+  val confidence: Float,
+  val margin: Float,
+  val maxSupportSimilarity: Float,
+  val accepted: Boolean
+)
+
 /** Frozen encoder + small locally trained intent head, with independent uncertainty gates. */
 class SemanticIntentHead(
   private val classes: List<NotificationIntent>,
@@ -25,13 +33,13 @@ class SemanticIntentHead(
     require(supportVectors.all { it.size == dimensions && it.all(Float::isFinite) })
   }
 
-  fun match(input: FloatArray): SemanticIntentMatch? {
+  internal fun matchDiagnostics(input: FloatArray): SemanticMatchDiagnostic? {
     if (input.size != weights.first().size || input.any { !it.isFinite() }) return null
     val norm = sqrt(input.sumOf { it.toDouble() * it }).toFloat()
     if (!norm.isFinite() || norm < 1e-6f) return null
     val vector = FloatArray(input.size) { input[it] / norm }
     fun dot(other: FloatArray): Float = vector.indices.sumOf { vector[it].toDouble() * other[it] }.toFloat()
-    if (supportVectors.maxOf(::dot) < minimumOODSimilarity) return null
+    val maxSupport = supportVectors.maxOf(::dot)
     val logits = weights.indices.map { (dot(weights[it]) + bias[it]) / temperature }
     val maximum = logits.max()
     val unnormalized = logits.map { exp((it - maximum).toDouble()) }
@@ -41,9 +49,12 @@ class SemanticIntentHead(
     val order = probabilities.indices.sortedByDescending { probabilities[it] }
     val best = probabilities[order[0]]
     val margin = best - probabilities[order[1]]
-    return if (best >= minimumConfidence && margin >= minimumMargin)
-      SemanticIntentMatch(classes[order[0]], best, margin) else null
+    val accepted = maxSupport >= minimumOODSimilarity && best >= minimumConfidence && margin >= minimumMargin
+    return SemanticMatchDiagnostic(classes[order[0]], best, margin, maxSupport, accepted)
   }
+
+  fun match(input: FloatArray): SemanticIntentMatch? =
+    matchDiagnostics(input)?.takeIf { it.accepted }?.let { SemanticIntentMatch(it.intent, it.confidence, it.margin) }
 
   /**
    * Builds a bounded conversation representation without allowing old messages to outweigh the

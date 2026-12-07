@@ -187,6 +187,131 @@ class NotificationAndroidDeviceSimulationTest {
       val contextual = model.inferContextual("Please?", listOf("Send me the signed viva form before 5pm"))
       assertNotNull("Expected contextual continuation match", contextual)
       assertTrue(contextual!!.contextual)
+
+      val hinglish = model.infer("Assignment aaj raat tak submit karna hai")
+      assertNotNull(hinglish)
+      assertEquals(0.99617743f, promo.similarity, 0.002f)
+      assertEquals(0.9932942f, promo.margin, 0.002f)
+      assertEquals(0.9969577f, deadline.similarity, 0.002f)
+      assertEquals(0.9955204f, deadline.margin, 0.002f)
+      assertEquals(0.7622235f, hinglish!!.similarity, 0.002f)
+      assertEquals(0.5444386f, hinglish.margin, 0.002f)
+      assertEquals(0.9835251f, contextual.similarity, 0.002f)
+      assertEquals(0.9728619f, contextual.margin, 0.002f)
+    } finally {
+      model.close()
+    }
+  }
+
+  @Test
+  fun heldOutContrastBenchmarkEvaluatesFullPipelineWithSafetyInvariants() {
+    val root = generateSequence(File(System.getProperty("user.dir") ?: ".").canonicalFile) { it.parentFile }
+      .firstOrNull { File(it, "models/notification/evaluation/teacher_cases.json").isFile }
+      ?: error("Repo root with teacher_cases.json not found")
+    val benchmarkFile = File(root, "models/notification/evaluation/teacher_cases.json")
+    val rawBytes = benchmarkFile.readBytes()
+    val sha256 = java.security.MessageDigest.getInstance("SHA-256").digest(rawBytes).joinToString("") { "%02x".format(it) }
+    assertEquals(
+      "Pinned held-out contrast benchmark SHA-256 changed; re-audit frozen baseline",
+      "f5a98a29c4fb362135178b5f94d0e4872e3192900d5ed500af2d0052a1669401",
+      sha256
+    )
+    val payload = org.json.JSONObject(rawBytes.toString(Charsets.UTF_8))
+    val cases = payload.getJSONArray("cases")
+    val model = AndroidNotificationSemanticModel(context)
+    val scorer = NotificationScorer()
+    try {
+      assertTrue(model.prepare())
+      var falseSuppressions = 0
+      var falsePromotions = 0
+      val perClass = linkedMapOf<String, IntArray>() // [total, repost, keep, digest, abstained]
+      val details = mutableListOf<String>()
+
+      for (i in 0 until cases.length()) {
+        val item = cases.getJSONObject(i)
+        val id = item.getString("id")
+        val text = item.getString("text")
+        val expected = item.getString("expected")
+        val ctxArray = item.getJSONArray("context")
+        val history = (0 until ctxArray.length()).map { ctxArray.getString(it) }
+
+        val rules = CollegeNotificationContext.refine(text, NotificationMeaningAnalyzer.analyze(text))
+        val match = when {
+          !rules.canRefineWithModel -> null
+          history.isNotEmpty() -> model.inferContextual(text, history)
+          else -> model.infer(text)
+        }
+        val meaning = NotificationSemanticFusion.combine(rules, match)
+        val score = scorer.scoreGuarded(
+          meaning,
+          text,
+          SenderTier.UNKNOWN,
+          PersonalSignal.NONE,
+          ChatRule.AUTO,
+          SourceAppCategory.MESSAGING,
+          NotificationContextSignal()
+        )
+        val decision = NotificationAdaptationPolicy.decide(
+          NotificationAdaptationInput(
+            score = score.points,
+            isSelfNotification = false,
+            isOngoing = false,
+            hasContent = true,
+            hasOpenOriginalFallback = true,
+            canPostAttuneNotification = true,
+            interpretationCertain = !meaning.abstain,
+            confidence = score.confidence
+          )
+        )
+
+        val row = perClass.getOrPut(expected) { IntArray(5) }
+        row[0] += 1
+        when (decision.action) {
+          NotificationAdaptationAction.REPOST_ATTUNE -> row[1] += 1
+          NotificationAdaptationAction.KEEP_ORIGINAL -> row[2] += 1
+          NotificationAdaptationAction.CANCEL_TO_DIGEST -> row[3] += 1
+          NotificationAdaptationAction.IGNORE_SELF -> Unit
+        }
+        if (meaning.abstain) row[4] += 1
+
+        val expectedUrgent = expected in setOf("SAFETY_CRITICAL", "TIME_SENSITIVE", "ACTION_REQUIRED")
+        val expectedLow = expected in setOf("PROMOTION", "INFORMATIONAL", "CANCELLED_OR_RESOLVED")
+        if (expectedUrgent && decision.action == NotificationAdaptationAction.CANCEL_TO_DIGEST) falseSuppressions += 1
+        if (expectedLow && decision.action == NotificationAdaptationAction.REPOST_ATTUNE) falsePromotions += 1
+
+        details += "$id exp=$expected got=${meaning.intent}(abs=${meaning.abstain},pts=${score.points},act=${decision.action})"
+      }
+
+      perClass.forEach { (cls, c) ->
+        println("HELD_OUT_CLASS cls=$cls total=${c[0]} repost=${c[1]} keep=${c[2]} digest=${c[3]} abstain=${c[4]}")
+      }
+      println("HELD_OUT_TOTAL total=${cases.length()} falseSuppress=$falseSuppressions falsePromote=$falsePromotions")
+      assertEquals(32, cases.length())
+      assertEquals("Safety-critical/urgent messages must have 0 false suppressions: $details", 0, falseSuppressions)
+      assertEquals("Low/cancelled/promo messages must have 0 false promotions: $details", 0, falsePromotions)
+
+      // Probe gate-boundary inputs (confidence=0.55, margin=0.25, maxSupportSimilarity=0.30) on desktop CPU.
+      val oodBelow = model.inspectMatch("The weather is nice today")!!
+      assertFalse(oodBelow.accepted)
+      assertEquals(0.27565095f, oodBelow.maxSupportSimilarity, 0.002f)
+
+      val marginBelow = model.inspectMatch("Check out the sunset photo")!!
+      assertFalse(marginBelow.accepted)
+      assertTrue(marginBelow.confidence >= 0.55f)
+      assertTrue(marginBelow.maxSupportSimilarity >= 0.30f)
+      assertEquals(0.14120793f, marginBelow.margin, 0.002f)
+
+      val confBelow = model.inspectMatch("I am feeling dizzy right now")!!
+      assertFalse(confBelow.accepted)
+      assertTrue(confBelow.maxSupportSimilarity >= 0.30f)
+      assertEquals(0.49234572f, confBelow.confidence, 0.002f)
+
+      val justAboveAllGates = model.inspectMatch("Hey check out my cat video")!!
+      assertTrue(justAboveAllGates.accepted)
+      assertEquals(NotificationIntent.INFORMATIONAL, justAboveAllGates.intent)
+      assertEquals(0.6724979f, justAboveAllGates.confidence, 0.002f)
+      assertEquals(0.36719966f, justAboveAllGates.margin, 0.002f)
+      assertEquals(0.35896823f, justAboveAllGates.maxSupportSimilarity, 0.002f)
     } finally {
       model.close()
     }

@@ -170,7 +170,11 @@ class NotificationEngineRepostAndActionInstrumentedTest {
       val expectedTag = NotificationEngine.TAG_PRIORITY_PREFIX + id
       val posted = manager.activeNotifications.firstOrNull { it.tag == expectedTag }
       assertNotNull(posted)
-      val notImportantAction = posted!!.notification.actions?.firstOrNull { it.title == "Not important" }
+      assertTrue(
+        "Open-original must use direct activity PendingIntent without a receiver trampoline",
+        posted!!.notification.contentIntent.isActivity
+      )
+      val notImportantAction = posted.notification.actions?.firstOrNull { it.title == "Not important" }
       assertNotNull("Expected 'Not important' action on Attune priority notification", notImportantAction)
       notImportantAction!!.actionIntent.send()
 

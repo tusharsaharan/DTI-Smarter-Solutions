@@ -265,6 +265,42 @@ class NotificationEngineSimulationTest {
     assertFalse(File(storageDir, "attune_notification_inbox.bin").exists())
   }
 
+  @Test
+  fun attuneHistoryNeverPersistsRawMessageTextSenderOrConversationTitle() {
+    val engine = newEngine()
+    val secretMsg = "Secret viva PIN 99412 at Room Z-99"
+    val secretSender = "Dr. Ananya SecretSender"
+    val secretChat = "Confidential Group Chat 42"
+    val secretLow = "Private coupon code ATTUNE777"
+
+    engine.onPosted(
+      messagingSbn(
+        tag = "priv-high",
+        sender = secretSender,
+        conversation = secretChat,
+        messages = listOf(secretMsg to false)
+      ),
+      SourceController { true }
+    )
+    engine.onPosted(
+      messagingSbn(
+        tag = "priv-low",
+        sender = secretSender,
+        conversation = secretChat,
+        messages = listOf(secretLow to false)
+      ),
+      SourceController { true }
+    )
+
+    val historyJson = File(storageDir, "attune_history.json").readText()
+    assertTrue(historyJson.contains("\"notifications\""))
+    assertEquals(2, engine.getRecords(10).size)
+    assertFalse(historyJson.contains(secretMsg))
+    assertFalse(historyJson.contains(secretLow))
+    assertFalse(historyJson.contains(secretSender))
+    assertFalse(historyJson.contains(secretChat))
+  }
+
   private fun NotificationEngine.getRecords(limit: Int): List<Map<String, Any?>> =
     NotificationEngine::class.java.getDeclaredField("history").let { field ->
       field.isAccessible = true

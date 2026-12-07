@@ -114,6 +114,10 @@ class AndroidNotificationSemanticModel(private val context: Context) : AutoClose
     return inferEmbedding(text)?.let { intentHead?.match(it) }
   }
 
+  internal fun inspectMatch(text: String): SemanticMatchDiagnostic? {
+    return inferEmbedding(text)?.let { intentHead?.matchDiagnostics(it) }
+  }
+
   /**
    * Embeds the current message with a small, newest-first context window. The current message has
    * the largest weight; context can resolve a short continuation, but cannot replace a complete
