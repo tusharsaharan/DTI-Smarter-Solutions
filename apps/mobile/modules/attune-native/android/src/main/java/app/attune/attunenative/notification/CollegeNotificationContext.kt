@@ -9,13 +9,17 @@ import java.util.Locale
  * This is bounded language evidence, not a learned model or an accuracy probability.
  */
 object CollegeNotificationContext {
+  const val EMAIL_CANCELLATION = "college_email_cancellation_notice"
+  private val shortEmailCancellation = Regex("^(?:class|lecture|lab|viva|exam|practical)\\s+(?:is\\s+)?cancel(?:led|ed)?[.!]?$", RegexOption.IGNORE_CASE)
   private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable)\\b")
   private val change = Regex("\\b(?:cancel(?:led|ed)?|reschedul(?:ed|e)|postpon(?:ed|e)|shift(?:ed)?|moved|relocated|chang(?:ed|e)|revised|extended|advanced|preponed|badal|badla|badli)\\b")
   private val cancellation = Regex("\\b(?:cancelled|canceled)\\b|\\bcancel\\s+(?:hai|hoga|hogi|ho\\s+(?:gaya|gayi))\\b")
   private val deadline = Regex("\\b(?:deadline|due|last\\s+(?:date|day)|registration\\s+closes?|submission\\s+closes?)\\b|\\b(?:submit|upload|register|jama)\\b.{0,45}\\b(?:by|before|tak|today|tonight|aaj)\\b")
   private val clock = Regex("\\b(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?\\s*(?:am|pm|baje)\\b|\\b(?:at|by|before|from|until)\\s+(?:[01]?\\d|2[0-3])(?::[0-5]\\d)?\\b|\\b(?:[01]?\\d|2[0-3]):[0-5]\\d\\b")
+  private val clockSpacing = Regex("(?<=\\d)\\s*:\\s*(?=\\d)")
   private val scheduleVerb = Regex("\\b(?:starts?|begins?|scheduled|held|conducted|commences?|shuru|hoga|hogi|honge|hai)\\b")
   private val directDay = Regex("\\b(?:today|tonight|tomorrow|aaj)\\b")
+  private val tomorrowTypo = Regex("\\b(?:tomrrow|tomorow|tommorow|tommorrow)\\b", RegexOption.IGNORE_CASE)
   private val kal = Regex("\\bkal\\b")
   private val futureHindi = Regex("\\b(?:hai|hoga|hogi|honge|hongee|rahega|rahegi)\\b")
   private val futureSchedule = Regex("\\b(?:will|upcoming|next)\\b")
@@ -43,7 +47,10 @@ object CollegeNotificationContext {
     "negation_scope_needs_context", "clauses_interpreted_separately", "language_requires_semantic_model"
   )
 
-  fun refine(text: String, base: NotificationMeaningEvidence): NotificationMeaningEvidence {
+  fun hasTomorrowTypo(text: String): Boolean = tomorrowTypo.containsMatchIn(text)
+  fun isShortEmailCancellation(text: String): Boolean = shortEmailCancellation.matches(text.trim())
+
+  fun refine(text: String, base: NotificationMeaningEvidence, isEmail: Boolean = false): NotificationMeaningEvidence {
     // Academic timing cannot override an already established safety or promotion intent.
     if (text.isBlank() || text.length > 4_096 ||
       base.intent == NotificationIntent.SAFETY_CRITICAL || base.intent == NotificationIntent.PROMOTION) return base
@@ -62,16 +69,18 @@ object CollegeNotificationContext {
 
     val changed = change.containsMatchIn(value)
     val cancelled = noEvent || cancellation.containsMatchIn(value)
-    val dated = directDay.containsMatchIn(value) ||
+    val hasClock = clock.containsMatchIn(clockSpacing.replace(value, ":"))
+    val dated = directDay.containsMatchIn(value) || (hasClock && hasTomorrowTypo(value)) ||
       (kal.containsMatchIn(value) && futureHindi.containsMatchIn(value)) ||
       (futureSchedule.containsMatchIn(value) && futureDate.containsMatchIn(value))
     if (pastVerb.containsMatchIn(value) && !(changed && dated)) return base
     val constrained = deadline.containsMatchIn(value)
-    val scheduled = changed || noEvent || constrained || clock.containsMatchIn(value) ||
+    val scheduled = changed || noEvent || constrained || hasClock ||
       scheduleVerb.containsMatchIn(value) || terseSchedule.matches(value)
     if (!scheduled) return base
 
-    if (!dated) {
+    val emailCancellation = isEmail && !dated && isShortEmailCancellation(value)
+    if (!dated && !emailCancellation) {
       // A definite room/time/cancellation update must not be silently filed away, but without
       // a current/upcoming anchor this layer cannot justify interrupting the student again.
       if (!changed && !noEvent) return base
@@ -82,6 +91,7 @@ object CollegeNotificationContext {
       )
     }
     val reason = when {
+      emailCancellation -> EMAIL_CANCELLATION
       cancelled -> "college_current_schedule_cancellation"
       changed -> "college_current_schedule_change"
       constrained -> "college_current_deadline"

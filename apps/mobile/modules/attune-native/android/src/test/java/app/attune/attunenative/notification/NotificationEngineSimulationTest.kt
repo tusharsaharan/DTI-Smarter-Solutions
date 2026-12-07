@@ -205,7 +205,7 @@ class NotificationEngineSimulationTest {
     assertFalse(bundleCancelled)
     val bundleRecord = engine.getRecords(10).first { it["id"] == stableNotificationId(bundled.key) }
     assertEquals("KEEP_ORIGINAL", bundleRecord["adaptation"])
-    assertEquals("unhandled_bundled_messages", bundleRecord["adaptationReason"])
+    assertEquals("bundled_original", bundleRecord["adaptationReason"])
   }
 
   @Test

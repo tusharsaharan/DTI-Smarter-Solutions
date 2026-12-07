@@ -308,7 +308,7 @@ function WhyLine({ label, points }: { label: string; points: number }) {
 }
 
 /** Expandable sender/conversation row letting users assign explicit relationship tags or routing rules. */
-export function NotifyPersonRow({ person, last }: { person: NotifyPerson; last: boolean }) {
+export function NotifyPersonRow({ person, last = false }: { person: NotifyPerson; last?: boolean }) {
   const { c, feature } = useTheme();
   const a = feature('notify');
   const native = getAttuneNative();

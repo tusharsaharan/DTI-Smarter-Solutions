@@ -185,6 +185,8 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   showKeyboardPicker?(): Promise<boolean>;
   getNotificationRecords(limit?: number): Promise<NotificationRankedEvent[]>;
   clearNotificationRecords(): Promise<boolean>;
+  reviewVisibleNotifications?(): Promise<void>;
+  dismissOriginalNotification?(id: string, postedAtMs: number): Promise<boolean>;
   deleteNotificationRecord(id: string): Promise<boolean>;
   setNotificationAdaptationEnabled(enabled: boolean): Promise<boolean>;
   /** Returns the re-scored inbox entry or record, or null if the id is unknown. */

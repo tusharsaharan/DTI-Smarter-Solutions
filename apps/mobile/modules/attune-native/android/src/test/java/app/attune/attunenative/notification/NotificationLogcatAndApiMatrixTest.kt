@@ -106,6 +106,8 @@ class NotificationLogcatAndApiMatrixTest {
     val jsFiles = listOf(
       "apps/mobile/src/app/feature/notify.tsx",
       "apps/mobile/src/components/NotifyCards.tsx",
+      "apps/mobile/src/components/FeatureMenu.tsx",
+      "apps/mobile/src/components/FeaturePanelButtons.tsx",
       "apps/mobile/src/state/notifyMapping.ts",
       "apps/mobile/src/state/nativeHydration.ts"
     )

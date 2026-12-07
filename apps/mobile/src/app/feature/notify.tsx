@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { Alert, Linking, TextInput, View } from 'react-native';
 import { Check, ChevronDown, Inbox, Info, Search, Trash, X } from 'lucide-react-native';
-import { control, layout, radius, space, type, useTheme } from '@/theme';
-import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Screen, SectionHeader, Text } from '@/ui';
+import { control, radius, space, type, useTheme } from '@/theme';
+import { Button, Card, EmptyState, PressableScale, Reveal, Row, Screen, SectionHeader, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
+import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
+import { FeaturePanelButtons, type FeaturePanel } from '@/components/FeaturePanelButtons';
 import {
   NotifyChoiceRow,
   NotifyHealthCard,
@@ -40,11 +43,13 @@ const KEEP_REASON: Record<string, string> = {
   attune_post_permission_unavailable: 'Attune is not allowed to post notifications.',
   inbox_storage_unavailable: 'Secure storage was unavailable, so Attune did not take it out of the shade.',
   unhandled_bundled_messages: 'Multiple unread messages were already bundled in this chat, so Attune left them together in the app.',
+  bundled_original: 'Android kept the unread chat together.',
+  priority_kept_in_android: 'Also shown in Priority now.',
+  reviewed_original: 'Existing alert kept in Android.',
+  recovered_left_in_place: 'Attune ranked this existing alert and kept it in Android notifications.',
+  delivery_window_elapsed: 'Attune ranked this after the alert window, so it kept the original.',
   you_replied: 'You already replied in the chat.',
 };
-
-const INITIAL_SECONDARY_LIMIT = 3;
-const INITIAL_PEOPLE_LIMIT = 8;
 
 function grant() {
   const fallback = () => Linking.openSettings().catch(() => {});
@@ -69,21 +74,27 @@ export default function NotifyScreen() {
   const access = useAttune((s) => s.permissions.notificationAccess);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const [showAllKept, setShowAllKept] = useState(false);
-  const [showAllHandled, setShowAllHandled] = useState(false);
-  const [showAllPeople, setShowAllPeople] = useState(false);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleFilter, setPeopleFilter] = useState<'all' | 'always_priority' | 'quiet'>('all');
+  const [view, setView] = useState<FeaturePanel | 'inbox'>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const panel = view === 'inbox' ? null : view;
   const native = getAttuneNative();
+  useFocusEffect(useCallback(() => {
+    void getAttuneNative()?.reviewVisibleNotifications?.().catch(() => {});
+    void refreshNotifications();
+  }, []));
 
   const priority = useMemo(() => items.filter((n) => n.verdict === 'priority' && n.state === 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
   const kept = useMemo(() => items.filter((n) => n.verdict === 'original' && n.state === 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
-  const handled = useMemo(() => items.filter((n) => n.verdict !== 'original' && n.state !== 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
+  const handled = useMemo(() => items.filter((n) => n.state !== 'active').sort((x, y) => y.postedAt - x.postedAt), [items]);
   const groups = useMemo(() => {
     const m = new Map<string, RankedNotification[]>();
     items.filter((n) => n.verdict === 'digest' && n.state === 'active').forEach((n) => m.set(n.app, [...(m.get(n.app) ?? []), n]));
     return [...m.entries()].sort((x, y) => y[1].length - x[1].length);
   }, [items]);
+
+  const heldCount = groups.reduce((total, [, list]) => total + list.length, 0);
 
   const filteredPeople = useMemo(() => {
     const q = peopleQuery.trim().toLowerCase();
@@ -93,10 +104,6 @@ export default function NotifyScreen() {
       return p.name.toLowerCase().includes(q) || (p.app?.toLowerCase().includes(q) ?? false);
     });
   }, [people, peopleFilter, peopleQuery]);
-
-  const visibleKept = showAllKept ? kept : kept.slice(0, INITIAL_SECONDARY_LIMIT);
-  const visibleHandled = showAllHandled ? handled : handled.slice(0, INITIAL_SECONDARY_LIMIT);
-  const visiblePeople = showAllPeople ? filteredPeople : filteredPeople.slice(0, INITIAL_PEOPLE_LIMIT);
 
   const clearGroup = async (list: RankedNotification[]) => {
     if (!native || list.length === 0) return;
@@ -153,6 +160,16 @@ export default function NotifyScreen() {
     void refreshNotifications();
   };
 
+  const dismissOriginal = async (n: RankedNotification) => {
+    haptic.warn();
+    const dismissed = await native?.dismissOriginalNotification?.(n.id, n.postedAt).catch(() => false);
+    if (!dismissed) {
+      note(n.id, 'This alert may have changed or be protected by Android.');
+      void native?.reviewVisibleNotifications?.().catch(() => {});
+    }
+    void refreshNotifications();
+  };
+
   const remove = async (n: RankedNotification) => {
     if (!native) return;
     haptic.warn();
@@ -187,28 +204,43 @@ export default function NotifyScreen() {
     );
   };
 
-  return (
-    <Screen compact back title="Priority Inbox" hero={<FeatureHero feature="notify" onGrant={grant} />}>
-      {health && health.issues.length > 0 && <NotifyHealthCard issues={health.issues} lastEventAt={health.lastEventAt} />}
+  const visiblePeople = filteredPeople.slice(0, 30);
 
-      <SectionHeader title="Priority now" />
-      {priority.length === 0 ? (
-        <Reveal>
-          <Card>
-            <EmptyState
-              icon={<Inbox size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />}
-              title={access === 'granted' ? 'No priority messages' : 'Notification access required'}
-              body={
-                access === 'granted'
-                  ? 'Important messages appear here and trigger an Attune alert as soon as they arrive.'
-                  : 'Attune reads notification text on this phone to rank it. Enable access in Android settings.'
-              }
-            />
-          </Card>
-        </Reveal>
-      ) : (
-        <View style={{ gap: space[3] }}>
-          {priority.map((n, i) => (
+  return (
+    <Screen
+      compact
+      back
+      title="Priority Inbox"
+      hero={<FeatureHero feature="notify" onGrant={grant} />}
+      action={<FeatureMenuButton label="Priority Inbox options" open={menuOpen} onPress={() => setMenuOpen(true)} />}
+    >
+      <Card style={{ gap: space[3] }}>
+        <Row title="Priority now" trailing={<Text tabular>{priority.length.toLocaleString()}</Text>} />
+        <Row title="Held for later" trailing={<Text tabular>{heldCount.toLocaleString()}</Text>} last />
+        <Button
+          full
+          variant="secondary"
+          label={view === 'inbox' ? 'Hide messages' : 'View messages'}
+          onPress={() => setView(view === 'inbox' ? null : 'inbox')}
+        />
+      </Card>
+
+      <FeaturePanelButtons panel={panel} onSelect={setView} />
+
+      {view === 'inbox' && (<>
+        <SectionHeader title="Priority now" />
+        {priority.length === 0 ? (
+          <Reveal>
+            <Card>
+              <EmptyState
+                icon={<Inbox size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />}
+                title={access === 'granted' ? 'No priority messages' : 'Notification access required'}
+                body={access === 'granted' ? '' : 'Enable access in Android settings.'}
+              />
+            </Card>
+          </Reveal>
+        ) : (
+          priority.map((n, i) => (
             <Reveal key={n.id} index={i}>
               <NotifyPriorityCard
                 n={n}
@@ -220,229 +252,202 @@ export default function NotifyScreen() {
                 onReplied={(result) => note(n.id, result)}
               />
             </Reveal>
-          ))}
-        </View>
-      )}
+          ))
+        )}
 
-      <SectionHeader title="Held for later" />
-      {groups.length === 0 ? (
-        <Card>
-          <EmptyState
-            title="Nothing held"
-            body="Low-priority notifications Attune is confident about are consolidated into one quiet summary."
-          />
-        </Card>
-      ) : (
-        <View style={{ gap: space[3] }}>
-          {groups.map(([app, list]) => {
-            const isOpen = !!openGroups[app];
-            return (
-              <Card key={app} padded={false}>
-                <PressableScale
-                  accessibilityRole="button"
-                  accessibilityLabel={`${appDisplayName(app)}, ${list.length} held. ${isOpen ? 'Collapse' : 'Expand'}`}
-                  accessibilityState={{ expanded: isOpen }}
-                  onPress={() => setOpenGroups((p) => ({ ...p, [app]: !p[app] }))}
-                  scaleTo={0.985}
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    minHeight: control.touchTarget,
-                    paddingHorizontal: layout.cardPadding,
-                    paddingVertical: space[4],
-                    gap: space[3],
-                  }}
-                >
-                  <Text variant="bodyMedium" style={{ flex: 1, minWidth: 0 }}>
-                    {appDisplayName(app)}
-                  </Text>
-                  <Text variant="numeral" tone="secondary">
-                    {list.length}
-                  </Text>
-                  <View style={{ transform: [{ rotate: isOpen ? '180deg' : '0deg' }] }}>
-                    <ChevronDown size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
-                  </View>
-                </PressableScale>
-                {isOpen && (
-                  <View
-                    style={{
-                      gap: space[3],
-                      paddingHorizontal: space[4],
-                      paddingTop: space[3],
-                      paddingBottom: space[4],
-                      backgroundColor: c.surfaceRaised,
-                      borderTopWidth: control.hairline,
-                      borderTopColor: c.border,
-                    }}
-                  >
-                    {list.length > 1 && (
-                      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-                        <PressableScale
-                          onPress={() => clearGroup(list)}
-                          accessibilityLabel={`Clear all ${list.length} held from ${appDisplayName(app)}`}
-                          style={{ minHeight: control.touchTarget, justifyContent: 'center', paddingHorizontal: space[2] }}
-                        >
-                          <Text variant="caption" tone="secondary">Clear all ({list.length})</Text>
-                        </PressableScale>
-                      </View>
-                    )}
-                    {list.map((n) => (
-                      <NotifyHeldCard key={n.id} n={n} note={notes[n.id]} onOpen={() => open(n)} onImportant={() => feedback(n, true)} onDelete={() => remove(n)} />
-                    ))}
-                  </View>
-                )}
-              </Card>
-            );
-          })}
-        </View>
-      )}
-
-      {kept.length > 0 && (
-        <>
-          <SectionHeader
-            title="Left in place"
-            action={kept.length > INITIAL_SECONDARY_LIMIT ? (showAllKept ? 'Show fewer' : `Show all (${kept.length})`) : undefined}
-            onAction={kept.length > INITIAL_SECONDARY_LIMIT ? () => setShowAllKept((v) => !v) : undefined}
-          />
-          <View style={{ gap: space[3] }}>
-            {visibleKept.map((n) => (
-              <NotifyTile key={n.id} n={n} subtitle={n.text ? undefined : 'Left in Android notifications'}>
-                <Text variant="caption" tone="tertiary">
-                  {(n.adaptationReason && KEEP_REASON[n.adaptationReason]) ?? 'Left where the app put it.'} Score {Math.round(n.score * 100)}.
-                </Text>
-                <NotifyWhyList n={n} />
-                {notes[n.id] && (
-                  <Text variant="caption" color={a.text}>{notes[n.id]}</Text>
-                )}
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-                  <NotifySmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => feedback(n, true)} />
-                  <NotifySmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => feedback(n, false)} />
-                </View>
-              </NotifyTile>
-            ))}
-          </View>
-        </>
-      )}
-
-      {handled.length > 0 && (
-        <>
-          <SectionHeader
-            title="Recently handled"
-            action={handled.length > INITIAL_SECONDARY_LIMIT ? (showAllHandled ? 'Show fewer' : `Show all (${handled.length})`) : undefined}
-            onAction={handled.length > INITIAL_SECONDARY_LIMIT ? () => setShowAllHandled((v) => !v) : undefined}
-          />
-          <View style={{ gap: space[3] }}>
-            {visibleHandled.map((n) => (
-              <NotifyTile key={n.id} n={n} subtitle={STATE_LABEL[n.state]}>
-                <NotifySmallButton
-                  label="Delete"
-                  icon={<Trash size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
-                  fg={c.text}
-                  bg={c.surfaceRaised}
-                  onPress={() => remove(n)}
-                />
-              </NotifyTile>
-            ))}
-          </View>
-        </>
-      )}
-
-      <SectionHeader
-        title="Chats and people"
-        action={filteredPeople.length > INITIAL_PEOPLE_LIMIT ? (showAllPeople ? 'Show fewer' : `Show all (${filteredPeople.length})`) : undefined}
-        onAction={filteredPeople.length > INITIAL_PEOPLE_LIMIT ? () => setShowAllPeople((v) => !v) : undefined}
-      />
-      <Card>
-        {people.length === 0 ? (
-          <EmptyState
-            icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />}
-            title="No chats yet"
-            body="Chats appear here after their first notification arrives so you can set priority tags or quiet rules."
-          />
+        <SectionHeader title="Held for later" />
+        {groups.length === 0 ? (
+          <Card>
+            <EmptyState title="Nothing held" />
+          </Card>
         ) : (
-          <View style={{ gap: space[4] }}>
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: space[2],
-                minHeight: control.touchTarget,
-                paddingHorizontal: space[3],
-                borderRadius: radius.md,
-                backgroundColor: c.surfaceRaised,
-                borderWidth: control.hairline,
-                borderColor: c.border,
-              }}
-            >
-              <Search size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
-              <TextInput
-                value={peopleQuery}
-                onChangeText={setPeopleQuery}
-                placeholder="Search chats or people"
-                placeholderTextColor={c.textTertiary}
-                accessibilityLabel="Search chats or people"
-                style={{ flex: 1, fontSize: type.callout.fontSize, color: c.text, paddingVertical: space[2] }}
-              />
-              {peopleQuery.length > 0 && (
-                <PressableScale
-                  onPress={() => setPeopleQuery('')}
-                  accessibilityLabel="Clear search"
-                  style={{ width: control.touchTarget, height: control.touchTarget, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <X size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
-                </PressableScale>
-              )}
-            </View>
-            <NotifyChoiceRow
-              options={[
-                { value: 'all', label: 'All' },
-                { value: 'always_priority', label: 'Always priority' },
-                { value: 'quiet', label: 'Quiet' },
-              ]}
-              value={peopleFilter}
-              onChange={setPeopleFilter}
-              accent={a.text}
-              soft={a.soft}
-              border={c.border}
-            />
-            {filteredPeople.length === 0 ? (
-              <Text variant="callout" tone="tertiary">No matching chats.</Text>
-            ) : (
-              <View>
-                {visiblePeople.map((p, idx) => (
-                  <NotifyPersonRow key={p.key} person={p} last={idx === visiblePeople.length - 1} />
-                ))}
-              </View>
-            )}
+          <View style={{ gap: space[3] }}>
+            {groups.map(([app, list]) => {
+              const isOpen = !!openGroups[app];
+              return (
+                <Card key={app}>
+                  <PressableScale
+                    accessibilityLabel={`${appDisplayName(app)}, ${list.length} held. ${isOpen ? 'Collapse' : 'Expand'}`}
+                    accessibilityState={{ expanded: isOpen }}
+                    onPress={() => setOpenGroups((p) => ({ ...p, [app]: !p[app] }))}
+                    scaleTo={0.985}
+                    style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: space[4], gap: space[3] }}
+                  >
+                    <Text variant="bodyMedium" style={{ flex: 1, minWidth: 0 }}>
+                      {appDisplayName(app)}
+                    </Text>
+                    <Text variant="numeral" tone="secondary">
+                      {list.length}
+                    </Text>
+                    <View style={{ transform: [{ rotate: isOpen ? '180deg' : '0deg' }] }}>
+                      <ChevronDown size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
+                    </View>
+                  </PressableScale>
+                  {isOpen && (
+                    <View style={{ gap: space[5], paddingBottom: space[4] }}>
+                      {list.length > 1 && (
+                        <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+                          <PressableScale onPress={() => clearGroup(list)} hitSlop={control.hitSlop} accessibilityLabel={`Clear all ${list.length} held from ${appDisplayName(app)}`}>
+                            <Text variant="caption" tone="secondary">Clear all ({list.length})</Text>
+                          </PressableScale>
+                        </View>
+                      )}
+                      {list.map((n) => (
+                        <NotifyHeldCard key={n.id} n={n} note={notes[n.id]} onOpen={() => open(n)} onImportant={() => feedback(n, true)} onDelete={() => remove(n)} />
+                      ))}
+                    </View>
+                  )}
+                </Card>
+              );
+            })}
           </View>
         )}
-      </Card>
+      </>)}
 
-      <View accessible style={{ flexDirection: 'row', gap: space[4], padding: layout.cardPadding, borderRadius: radius.lg, backgroundColor: a.soft }}>
-        <Info size={control.icon} color={a.text} strokeWidth={control.stroke} style={{ marginTop: space[1] }} />
-        <Text variant="callout" style={{ flex: 1 }}>
-          Mute noisy groups in WhatsApp. Attune becomes their smart sound: it still sees each message and alerts you only for the ones that matter.
-        </Text>
-      </View>
+      {panel === 'history' && (<>
+        {kept.length === 0 && handled.length === 0 && (
+          <Card><EmptyState title="No inbox history yet" /></Card>
+        )}
 
-      <Card>
-        <View style={{ gap: space[3] }}>
-          <Text variant="title3">Your data</Text>
-          <Text variant="callout" tone="secondary">
-            Deleting a message also clears its learning history.
-          </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-            <NotifySmallButton label="Reset learning" fg={c.text} bg={c.surfaceRaised} onPress={() => confirmClear('learning')} />
-            <NotifySmallButton label="Delete all notification data" fg={c.danger} bg={c.surfaceRaised} onPress={() => confirmClear('all')} />
+        {kept.length > 0 && (
+          <>
+            <SectionHeader title="Active in Android" />
+            <View style={{ gap: space[3] }}>
+              {kept.map((n) => (
+                <NotifyTile key={n.id} n={n}>
+                  <Text variant="caption" tone="tertiary">
+                    {(n.adaptationReason && KEEP_REASON[n.adaptationReason]) ?? 'Left where the app put it.'} Score {Math.round(n.score * 100)}.
+                  </Text>
+                  <NotifyWhyList n={n} />
+                  <NotifySmallButton
+                    label="Dismiss from Android"
+                    icon={<Trash size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
+                    fg={c.text}
+                    bg={c.surfaceRaised}
+                    onPress={() => dismissOriginal(n)}
+                  />
+                  {notes[n.id] ? (
+                    <Text variant="caption" color={a.text}>{notes[n.id]}</Text>
+                  ) : (
+                    <View style={{ flexDirection: 'row', gap: space[2] }}>
+                      <NotifySmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => feedback(n, true)} />
+                      <NotifySmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => feedback(n, false)} />
+                    </View>
+                  )}
+                </NotifyTile>
+              ))}
+            </View>
+          </>
+        )}
+
+        {handled.length > 0 && (
+          <>
+            <SectionHeader title="Recently handled" />
+            <View style={{ gap: space[3] }}>
+              {handled.map((n) => (
+                <NotifyTile key={n.id} n={n} subtitle={n.verdict === 'original' ? 'Removed from Android' : STATE_LABEL[n.state]}>
+                  <NotifySmallButton
+                    label="Delete from history"
+                    icon={<Trash size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
+                    fg={c.text}
+                    bg={c.surfaceRaised}
+                    onPress={() => remove(n)}
+                  />
+                </NotifyTile>
+              ))}
+            </View>
+          </>
+        )}
+      </>)}
+
+      {panel === 'settings' && (<>
+        {health && health.issues.length > 0 && <NotifyHealthCard issues={health.issues} lastEventAt={health.lastEventAt} />}
+
+        <SectionHeader title="Chats and people" />
+        <Card>
+          {people.length === 0 ? (
+            <EmptyState icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />} title="No chats yet" />
+          ) : (
+            <View style={{ gap: space[4] }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: space[2],
+                  minHeight: control.touchTarget,
+                  paddingHorizontal: space[3],
+                  borderRadius: radius.md,
+                  backgroundColor: c.surfaceRaised,
+                  borderWidth: control.hairline,
+                  borderColor: c.border,
+                }}
+              >
+                <Search size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
+                <TextInput
+                  value={peopleQuery}
+                  onChangeText={setPeopleQuery}
+                  placeholder="Search chats or people"
+                  placeholderTextColor={c.textTertiary}
+                  accessibilityLabel="Search chats or people"
+                  style={{ flex: 1, fontSize: type.callout.fontSize, color: c.text, paddingVertical: space[2] }}
+                />
+                {peopleQuery.length > 0 && (
+                  <PressableScale onPress={() => setPeopleQuery('')} hitSlop={control.hitSlop} accessibilityLabel="Clear search">
+                    <X size={control.iconSmall} color={c.textTertiary} strokeWidth={control.stroke} />
+                  </PressableScale>
+                )}
+              </View>
+              <NotifyChoiceRow
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'always_priority', label: 'Always priority' },
+                  { value: 'quiet', label: 'Quiet' },
+                ]}
+                value={peopleFilter}
+                onChange={setPeopleFilter}
+                accent={a.text}
+                soft={a.soft}
+                border={c.border}
+              />
+              {filteredPeople.length === 0 ? (
+                <Text variant="callout" tone="tertiary">No matching chats.</Text>
+              ) : (
+                <View>
+                  {visiblePeople.map((p, idx) => (
+                    <NotifyPersonRow key={p.key} person={p} last={idx === visiblePeople.length - 1} />
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+        </Card>
+
+        <Card>
+          <View style={{ gap: space[3] }}>
+            <Text variant="title3">Your data</Text>
+            <Text variant="callout" tone="secondary">
+              Deleting a message also clears its learning history.
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
+              <NotifySmallButton label="Reset learning" fg={c.text} bg={c.surfaceRaised} onPress={() => confirmClear('learning')} />
+              <NotifySmallButton label="Delete all notification data" fg={c.danger} bg={c.surfaceRaised} onPress={() => confirmClear('all')} />
+            </View>
           </View>
-        </View>
-      </Card>
+        </Card>
+      </>)}
 
-      <PrivacyCard
-        senses="Sender, chat and message text from notifications, read on this phone."
-        stays="Held and priority messages are encrypted with a key in the Android Keystore and deleted after 7 days. Rankings store only scores and generic reasons, never text."
-        never="Message text is never uploaded, logged or shared. Tags and learning stay on this phone."
-      />
+      <FeatureMenu label="Priority Inbox options" open={menuOpen} onClose={() => setMenuOpen(false)}>
+        <Row title="Notification access" onPress={() => { setMenuOpen(false); grant(); }} />
+        <Row title="Android notification settings" onPress={async () => {
+          setMenuOpen(false);
+          const opened = await native?.openSettings('app_notifications').catch(() => false);
+          if (!opened) await Linking.openSettings().catch(() => {});
+        }} />
+        <Row title="Privacy" last onPress={() => {
+          setMenuOpen(false);
+          Alert.alert('Inbox privacy', 'Message text stays on this phone. Priority and held messages are encrypted and kept for up to 7 days.');
+        }} />
+      </FeatureMenu>
     </Screen>
   );
 }

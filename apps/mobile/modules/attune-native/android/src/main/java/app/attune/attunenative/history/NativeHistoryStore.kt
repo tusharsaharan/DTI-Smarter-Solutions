@@ -204,6 +204,16 @@ class NativeHistoryStore(
   fun findNotification(id: String): NotificationRecord? =
     synchronized(lock) { readEnvelope().notifications.firstOrNull { it.id == id } }
 
+  fun reconcileOriginalNotifications(activeIds: Set<String>, sampledAt: Long): Boolean = synchronized(lock) {
+    val envelope = readEnvelope()
+    val records = envelope.notifications.map { record ->
+      if (record.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL && !record.sourceRemoved &&
+        record.postedAtMs <= sampledAt && record.id !in activeIds
+      ) record.copy(sourceRemoved = true) else record
+    }
+    records != envelope.notifications && writeEnvelope(envelope.copy(notifications = records))
+  }
+
   fun upsertNotification(record: NotificationRecord): Boolean = synchronized(lock) {
     val envelope = readEnvelope()
     val next = upsert<NotificationRecord>(envelope.notifications, record, NotificationRecord::id)

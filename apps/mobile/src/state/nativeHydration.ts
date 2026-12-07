@@ -126,7 +126,9 @@ export function deriveFeatureStatuses(
   enabled: Record<FeatureKey, boolean>,
 ): Record<FeatureKey, FeatureStatus> {
   const connected = asBoolean(snapshot.notificationListenerConnected) === true;
-  const notifyHealth = mapHealth(asMap(snapshot.notificationHealth) as unknown as NativeNotificationHealth);
+  const nativeNotifyHealth = asMap(snapshot.notificationHealth);
+  const notifyHealth = mapHealth(nativeNotifyHealth as unknown as NativeNotificationHealth);
+  const notifyEnabled = asBoolean(nativeNotifyHealth.adaptationEnabled) ?? enabled.notify;
   const priorityBlocked = notifyHealth?.issues.includes('priority_channel_blocked') ?? false;
   const appNotificationsBlocked = notifyHealth?.issues.includes('app_notifications_blocked') ?? false;
   const ambient = asMap(snapshot.ambient);
@@ -147,8 +149,8 @@ export function deriveFeatureStatuses(
   return {
     notify: {
       key: 'notify',
-      enabled: enabled.notify,
-      mode: nativeMode(enabled.notify, notifyReady && !priorityBlocked && !appNotificationsBlocked &&
+      enabled: notifyEnabled,
+      mode: nativeMode(notifyEnabled, notifyReady && !priorityBlocked && !appNotificationsBlocked &&
         asMap(snapshot.notificationSemantics).state === 'ready', notifyReady),
       headline: !notifyAccessReady
         ? 'Notification access is required'

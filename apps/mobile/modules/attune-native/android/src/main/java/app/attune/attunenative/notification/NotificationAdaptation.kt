@@ -32,6 +32,10 @@ object NotificationAdaptationPolicy {
   const val LOW_SCORE_THRESHOLD = 35
   const val HIGH_SCORE_THRESHOLD = 60
 
+  fun canSurfaceInInbox(input: NotificationAdaptationInput): Boolean =
+    decide(input.copy(canPostAttuneNotification = true, hasOpenOriginalFallback = true)).action ==
+      NotificationAdaptationAction.REPOST_ATTUNE
+
   fun decide(input: NotificationAdaptationInput): NotificationAdaptationDecision {
     if (input.isSelfNotification) {
       return NotificationAdaptationDecision(NotificationAdaptationAction.IGNORE_SELF, "self_notification")
