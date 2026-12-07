@@ -109,31 +109,10 @@ class NotificationEngine internal constructor(
     PendingActionRegistry.put(id, SourceActions.from(notification, packageName, signature))
     val alertKey = parsed.conversationKey ?: id
     val delivery = DeliveryPolicy.decide(previous?.signature, signature, now, lastAlertAt[alertKey])
-    val previousReason = previous?.adaptationReason
-    val needsPriorityReview = recovery &&
-      (previousReason == "unhandled_bundled_messages" || previousReason == "recovered_left_in_place" ||
-        (isEmail && previous?.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL &&
-          previousReason != "priority_kept_in_android" && CollegeNotificationContext.isShortEmailCancellation(parsed.latestTextForScoring)) ||
-        (previous?.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL &&
-          previousReason != "priority_kept_in_android" && previous.semanticSource != "context_college" &&
-          CollegeNotificationContext.hasTomorrowTypo(parsed.latestTextForScoring)))
-    if (delivery.isDuplicate && previous != null && !previous.sourceRemoved && !needsPriorityReview) {
-      // An identical repost can carry new platform permissions or unread content. Leave it visible.
-      if (isCurrent() && previous.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL) {
-        val current = previous.copy(postedAtMs = sbn.postTime)
-        if (current.postedAtMs != previous.postedAtMs) history.upsertNotification(current)
-        // Kept previews are deliberately absent from disk. Rehydrate only from a live source.
-        val preview = current.copy(sender = latestMessage?.senderName, conversation = parsed.chatName, text = parsed.displayText)
-        AttuneEventHub.publish("onNotificationRanked", preview.toMap())
-      }
-      return
-    }
+    if (handleDuplicatePost(sbn, parsed, previous, delivery, recovery, isEmail, isCurrent)) return
 
     val body = parsed.latestTextForScoring
-    val prior = parsed.conversationContext.map { it.text }
-    val rules = CollegeNotificationContext.refine(body, NotificationMeaningAnalyzer.analyze(body, prior), isEmail)
-    val meaning = NotificationSemanticFusion.combine(rules, if (!rules.canRefineWithModel) null
-      else if (prior.isEmpty()) semanticModel.infer(body) else semanticModel.inferContextual(body, prior))
+    val meaning = understandMessage(body, parsed.conversationContext.map { it.text }, isEmail)
     if (!isCurrent()) return
 
     val sender = latestMessage?.senderName
@@ -149,14 +128,13 @@ class NotificationEngine internal constructor(
       rule, appCategory,
       contextSignalProvider()
     )
-    val canPost = AttuneNotificationChannels.canPost(context)
     val adaptationInput = NotificationAdaptationInput(
       score = score.points,
       isSelfNotification = false,
       isOngoing = notification.isOngoingLike(),
       hasContent = parsed.hasDisplayContent,
       hasOpenOriginalFallback = notification.contentIntent != null,
-      canPostAttuneNotification = canPost,
+      canPostAttuneNotification = AttuneNotificationChannels.canPost(context),
       confidence = score.confidence,
       isProtectedCategory = notification.isProtectedCategory() ||
         notification.visibility == Notification.VISIBILITY_SECRET,
@@ -172,7 +150,7 @@ class NotificationEngine internal constructor(
     val bundled = parsed.messages.count { !it.isFromUser } > 1
     val text = parsed.displayText
     val messageAt = latestMessage?.timestampMs
-    fun entry(verdict: InboxVerdict) = InboxEntry(
+    val candidateEntry = InboxEntry(
       id = InboxEntry.idFor(id, signature),
       notificationId = id,
       packageName = packageName,
@@ -183,7 +161,7 @@ class NotificationEngine internal constructor(
       sender = sender,
       isGroup = isGroup,
       text = text,
-      verdict = verdict,
+      verdict = InboxVerdict.PRIORITY,
       state = InboxState.ACTIVE,
       score = score.points,
       confidence = score.confidence,
@@ -198,71 +176,11 @@ class NotificationEngine internal constructor(
 
     if (!isCurrent() || !NotificationAdaptationSettings.isEnabled(context) || !NotificationAccessChecker.isEnabled(context)) return
     val reviewOnly = recovery || !canRoute()
-    var stored: InboxEntry? = null
-    val messaging = parsed.isMessage || appCategory == SourceAppCategory.MESSAGING || isEmail
-    val shortEmailNotice = CollegeNotificationContext.EMAIL_CANCELLATION in meaning.reasonCodes
-    val copyPriority = messaging && (shortEmailNotice || bundled || reviewOnly || decision.action != NotificationAdaptationAction.REPOST_ATTUNE) &&
-      NotificationAdaptationPolicy.canSurfaceInInbox(adaptationInput)
-    val outcome = if (copyPriority) {
-      // Surface the latest message inside Attune without replacing a bundle or sending a second alert.
-      val candidate = entry(InboxVerdict.PRIORITY).copy(sourceRetained = true)
-      val existing = inbox.find(candidate.id)
-      stored = existing?.takeIf { it.isActive } ?: candidate.takeIf { existing == null && inbox.upsert(it) }
-      if (stored == null && existing == null) keep("inbox_storage_unavailable") else keep("priority_kept_in_android")
-    } else if (bundled) {
-      cancelPriority(id)
-      keep("bundled_original")
-    } else if (reviewOnly) {
-      if (decision.action == NotificationAdaptationAction.KEEP_ORIGINAL) decision
-      else keep("reviewed_original")
-    } else when (decision.action) {
-      NotificationAdaptationAction.REPOST_ATTUNE -> {
-        val candidate = entry(InboxVerdict.PRIORITY)
-        val alert = allowAlert && delivery.alert
-        when {
-          !inbox.upsert(candidate) -> keep("inbox_storage_unavailable")
-          !isCurrent() || !runCatching {
-            postPriority(candidate, notification.contentIntent, alert, notification.visibility)
-          }.getOrDefault(false) -> {
-            inbox.remove(candidate.id)
-            keep("attune_repost_unavailable")
-          }
-          !source.cancelSource(sbn.key) -> {
-            cancelPriority(candidate.notificationId)
-            inbox.remove(candidate.id)
-            keep("source_changed")
-          }
-          else -> {
-            if (alert) lastAlertAt[alertKey] = now
-            stored = candidate
-            decision
-          }
-        }
-      }
-      NotificationAdaptationAction.CANCEL_TO_DIGEST -> {
-        val candidate = entry(InboxVerdict.HELD)
-        when {
-          !AttuneNotificationChannels.isEnabled(context, AttuneNotificationChannels.DIGEST) -> keep("digest_channel_blocked")
-          !inbox.upsert(candidate) -> keep("inbox_storage_unavailable")
-          !isCurrent() || !runCatching { refreshDigestSummary(candidate.id) }.getOrDefault(false) || !source.cancelSource(sbn.key) -> {
-            inbox.remove(candidate.id)
-            refreshDigestSummary()
-            keep("digest_delivery_unavailable")
-          }
-          else -> {
-            stored = candidate
-            decision
-          }
-        }
-      }
-      NotificationAdaptationAction.KEEP_ORIGINAL -> {
-        // The source notification is visible again and lists the chat's unread messages, so an
-        // older Attune alert for the same chat would now be a duplicate.
-        cancelPriority(id)
-        decision
-      }
-      NotificationAdaptationAction.IGNORE_SELF -> return
-    }
+    val (outcome, stored) = applyAdaptation(
+      sbn, notification, decision, adaptationInput, candidateEntry, meaning,
+      appCategory, isEmail, parsed.isMessage, bundled, reviewOnly, allowAlert && delivery.alert,
+      alertKey, now, source, isCurrent
+    ) ?: return
 
     val record = NotificationRecord(
       id = id,
@@ -297,6 +215,126 @@ class NotificationEngine internal constructor(
     )
     history.upsertNotification(record)
     AttuneEventHub.publish("onNotificationRanked", record.toMap() + mapOf("entry" to stored?.let(::entryMap)))
+  }
+
+  private fun handleDuplicatePost(
+    sbn: StatusBarNotification,
+    parsed: ParsedNotification,
+    previous: NotificationRecord?,
+    delivery: DeliveryPolicy.Decision,
+    recovery: Boolean,
+    isEmail: Boolean,
+    isCurrent: () -> Boolean
+  ): Boolean {
+    val previousReason = previous?.adaptationReason
+    val needsPriorityReview = recovery &&
+      (previousReason == "unhandled_bundled_messages" || previousReason == "recovered_left_in_place" ||
+        (isEmail && previous?.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL &&
+          previousReason != "priority_kept_in_android" && CollegeNotificationContext.isShortEmailCancellation(parsed.latestTextForScoring)) ||
+        (previous?.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL &&
+          previousReason != "priority_kept_in_android" && previous.semanticSource != "context_college" &&
+          CollegeNotificationContext.hasTomorrowTypo(parsed.latestTextForScoring)))
+    if (!delivery.isDuplicate || previous == null || previous.sourceRemoved || needsPriorityReview) return false
+    // An identical repost can carry new platform permissions or unread content. Leave it visible.
+    if (isCurrent() && previous.adaptation == NotificationAdaptationAction.KEEP_ORIGINAL) {
+      val current = previous.copy(postedAtMs = sbn.postTime)
+      if (current.postedAtMs != previous.postedAtMs) history.upsertNotification(current)
+      // Kept previews are deliberately absent from disk. Rehydrate only from a live source.
+      val preview = current.copy(sender = parsed.messages.lastOrNull()?.senderName, conversation = parsed.chatName, text = parsed.displayText)
+      AttuneEventHub.publish("onNotificationRanked", preview.toMap())
+    }
+    return true
+  }
+
+  private fun understandMessage(body: String, prior: List<String>, isEmail: Boolean): NotificationMeaningEvidence {
+    val rules = CollegeNotificationContext.refine(body, NotificationMeaningAnalyzer.analyze(body, prior), isEmail)
+    val modelMatch = if (!rules.canRefineWithModel) null
+    else if (prior.isEmpty()) semanticModel.infer(body) else semanticModel.inferContextual(body, prior)
+    return NotificationSemanticFusion.combine(rules, modelMatch)
+  }
+
+  private fun applyAdaptation(
+    sbn: StatusBarNotification,
+    notification: Notification,
+    decision: NotificationAdaptationDecision,
+    adaptationInput: NotificationAdaptationInput,
+    baseEntry: InboxEntry,
+    meaning: NotificationMeaningEvidence,
+    appCategory: SourceAppCategory,
+    isEmail: Boolean,
+    isMessage: Boolean,
+    bundled: Boolean,
+    reviewOnly: Boolean,
+    alert: Boolean,
+    alertKey: String,
+    now: Long,
+    source: SourceController,
+    isCurrent: () -> Boolean
+  ): Pair<NotificationAdaptationDecision, InboxEntry?>? {
+    val id = baseEntry.notificationId
+    val messaging = isMessage || appCategory == SourceAppCategory.MESSAGING || isEmail
+    val shortEmailNotice = CollegeNotificationContext.EMAIL_CANCELLATION in meaning.reasonCodes
+    val copyPriority = messaging && (shortEmailNotice || bundled || reviewOnly || decision.action != NotificationAdaptationAction.REPOST_ATTUNE) &&
+      NotificationAdaptationPolicy.canSurfaceInInbox(adaptationInput)
+    if (copyPriority) {
+      // Surface the latest message inside Attune without replacing a bundle or sending a second alert.
+      val candidate = baseEntry.copy(verdict = InboxVerdict.PRIORITY, sourceRetained = true)
+      val existing = inbox.find(candidate.id)
+      val stored = existing?.takeIf { it.isActive } ?: candidate.takeIf { existing == null && inbox.upsert(it) }
+      val outcome = if (stored == null && existing == null) keep("inbox_storage_unavailable") else keep("priority_kept_in_android")
+      return outcome to stored
+    }
+    if (bundled) {
+      cancelPriority(id)
+      return keep("bundled_original") to null
+    }
+    if (reviewOnly) {
+      val outcome = if (decision.action == NotificationAdaptationAction.KEEP_ORIGINAL) decision else keep("reviewed_original")
+      return outcome to null
+    }
+    return when (decision.action) {
+      NotificationAdaptationAction.REPOST_ATTUNE -> {
+        val candidate = baseEntry.copy(verdict = InboxVerdict.PRIORITY)
+        when {
+          !inbox.upsert(candidate) -> keep("inbox_storage_unavailable") to null
+          !isCurrent() || !runCatching {
+            postPriority(candidate, notification.contentIntent, alert, notification.visibility)
+          }.getOrDefault(false) -> {
+            inbox.remove(candidate.id)
+            keep("attune_repost_unavailable") to null
+          }
+          !source.cancelSource(sbn.key) -> {
+            cancelPriority(candidate.notificationId)
+            inbox.remove(candidate.id)
+            keep("source_changed") to null
+          }
+          else -> {
+            if (alert) lastAlertAt[alertKey] = now
+            decision to candidate
+          }
+        }
+      }
+      NotificationAdaptationAction.CANCEL_TO_DIGEST -> {
+        val candidate = baseEntry.copy(verdict = InboxVerdict.HELD)
+        when {
+          !AttuneNotificationChannels.isEnabled(context, AttuneNotificationChannels.DIGEST) -> keep("digest_channel_blocked") to null
+          !inbox.upsert(candidate) -> keep("inbox_storage_unavailable") to null
+          !isCurrent() || !runCatching { refreshDigestSummary(candidate.id) }.getOrDefault(false) || !source.cancelSource(sbn.key) -> {
+            inbox.remove(candidate.id)
+            refreshDigestSummary()
+            keep("digest_delivery_unavailable") to null
+          }
+          else -> decision to candidate
+        }
+      }
+      NotificationAdaptationAction.KEEP_ORIGINAL -> {
+        // The source notification is visible again and lists the chat's unread messages, so an
+        // older Attune alert for the same chat would now be a duplicate.
+        cancelPriority(id)
+        decision to null
+      }
+      NotificationAdaptationAction.IGNORE_SELF -> null
+    }
   }
 
   fun onRemoved(sbn: StatusBarNotification, reason: Int) {
@@ -916,13 +954,14 @@ class NotificationEngine internal constructor(
     /** Run in order with pending rankings and wait (used by app calls). */
     fun <T> serial(block: () -> T): T {
       val future = CompletableFuture<T>()
-      worker.execute(PrioritizedTask(priority = 1, order = sequence.getAndIncrement()) {
+      val submitted = submit(priority = 1) {
         try {
           future.complete(block())
         } catch (t: Throwable) {
           future.completeExceptionally(t)
         }
-      })
+      }
+      if (!submitted) future.completeExceptionally(RejectedExecutionException("attune-notifications rejected task"))
       return try {
         future.get(20, TimeUnit.SECONDS)
       } catch (e: ExecutionException) {

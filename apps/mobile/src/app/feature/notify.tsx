@@ -142,44 +142,51 @@ export default function NotifyScreen() {
     }
   };
 
-  const open = async (n: RankedNotification) => {
+  const runForItem = async (
+    id: string,
+    hapticKind: 'toggle' | 'warn',
+    task: (mod: NonNullable<ReturnType<typeof getAttuneNative>>) => Promise<void>,
+  ) => {
     if (!native) return;
-    haptic.toggle();
-    const result = await native.openNotification(n.id).catch(() => 'unavailable');
-    if (result === 'opened_app') note(n.id, `Opened ${appDisplayName(n.app)}. The exact chat link is gone after a restart, so find the chat there.`);
-    if (result === 'unavailable') note(n.id, `${appDisplayName(n.app)} could not be opened from here.`);
-    void refreshNotifications();
+    haptic[hapticKind]();
+    try {
+      await task(native);
+    } finally {
+      void refreshNotifications();
+    }
   };
 
-  const markRead = async (n: RankedNotification) => {
-    if (!native) return;
-    haptic.toggle();
-    if (!await native.markNotificationRead(n.id).catch(() => false)) {
-      note(n.id, 'Could not mark this message as read. Open it in the original app.');
-    }
-    void refreshNotifications();
-  };
+  const open = (n: RankedNotification) =>
+    runForItem(n.id, 'toggle', async (mod) => {
+      const result = await mod.openNotification(n.id).catch(() => 'unavailable');
+      if (result === 'opened_app') note(n.id, `Opened ${appDisplayName(n.app)}. The exact chat link is gone after a restart, so find the chat there.`);
+      if (result === 'unavailable') note(n.id, `${appDisplayName(n.app)} could not be opened from here.`);
+    });
 
-  const dismissOriginal = async (n: RankedNotification) => {
-    haptic.warn();
-    const dismissed = await native?.dismissOriginalNotification?.(n.id, n.postedAt).catch(() => false);
-    if (!dismissed) {
-      note(n.id, 'This alert may have changed or be protected by Android.');
-      void native?.reviewVisibleNotifications?.().catch(() => {});
-    }
-    void refreshNotifications();
-  };
+  const markRead = (n: RankedNotification) =>
+    runForItem(n.id, 'toggle', async (mod) => {
+      if (!await mod.markNotificationRead(n.id).catch(() => false)) {
+        note(n.id, 'Could not mark this message as read. Open it in the original app.');
+      }
+    });
 
-  const remove = async (n: RankedNotification) => {
-    if (!native) return;
-    haptic.warn();
-    if (!await native.deleteNotificationRecord(n.id).catch(() => false)) {
-      note(n.id, 'Could not delete this message. Try again.');
-      return;
-    }
-    setState((s) => ({ notifications: s.notifications.filter((item) => item.id !== n.id) }));
-    void refreshNotifications();
-  };
+  const dismissOriginal = (n: RankedNotification) =>
+    runForItem(n.id, 'warn', async (mod) => {
+      const dismissed = await mod.dismissOriginalNotification?.(n.id, n.postedAt).catch(() => false);
+      if (!dismissed) {
+        note(n.id, 'This alert may have changed or be protected by Android.');
+        void mod.reviewVisibleNotifications?.().catch(() => {});
+      }
+    });
+
+  const remove = (n: RankedNotification) =>
+    runForItem(n.id, 'warn', async (mod) => {
+      if (!await mod.deleteNotificationRecord(n.id).catch(() => false)) {
+        note(n.id, 'Could not delete this message. Try again.');
+        return;
+      }
+      setState((s) => ({ notifications: s.notifications.filter((item) => item.id !== n.id) }));
+    });
 
   const confirmClear = (kind: 'all' | 'learning') => {
     Alert.alert(

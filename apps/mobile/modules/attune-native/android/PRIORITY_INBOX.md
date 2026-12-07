@@ -70,9 +70,10 @@ All notification state mutations execute on one single background thread (`attun
   - `PrioritizedTask(priority, order)` pairs priority with a monotonic `AtomicLong` sequence tie-breaker so equal-priority tasks always execute strictly in FIFO submission order.
   - Background notification ranking (`NotificationEngine.post`, `priority = 1`) shares a 32-slot atomic backlog counter (`MAX_QUEUED_POSTS = 32`). When `1` task is active on the worker and `32` background tasks sit in backlog (`33` submissions admitted), the **`34th` submission fails open** (`post()` returns `false`, `ListenerPostCoordinator` clears the pending token, and the source notification stays untouched in the original app).
   - Notification action broadcasts (Reply, Mark as read, Not important) use the priority action lane. Removal, recovery, and React Native bridge work keep their order with background ranking.
+  - Inside `NotificationEngine.onPosted`, ingestion is split into `handleDuplicatePost`, `understandMessage`, and `applyAdaptation`, while `serial()` delegates to `submit(priority = 1)` so removal, recovery, and React Native bridge work preserve FIFO order with background ranking.
   - Inside `NotificationActionReceiver`, `goAsync()` is held across `postAction` and unconditionally completed in `try { ... } finally { pending.finish() }` (plus if `!queued`, `ACTION_REPLY` posts a reply fallback and calls `pending.finish()` synchronously).
   - For "Open original", `postPriority` passes the source app's `PendingIntent` directly to `setContentIntent(contentIntent)` with **no BroadcastReceiver trampoline**, avoiding Android 12+ notification-trampoline restrictions.
-- [`AttuneNotificationListenerService.kt`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt) delegates posted notification tracking to [`ListenerPostCoordinator`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt#L16-L61), ignoring self-notifications (`sbn.packageName == packageName`) and Attune reposts (`EXTRA_MARKER`).
+- [`AttuneNotificationListenerService.kt`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt) delegates connection & posted notification tracking to [`ListenerPostCoordinator`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt) (`activeConnection()` single source of truth, named timing/batch constants, and an `AtomicBoolean` once-only completion guard in `dismissOriginal`), ignoring self-notifications (`sbn.packageName == packageName`) and Attune reposts (`EXTRA_MARKER`).
 - Every queued task checks `isCurrent()`: the same listener binding is active, no newer post superseded `sbn.key`, no external removal (`reason != REASON_LISTENER_CANCEL`) occurred, and elapsed time since arrival is `<= 5_000 ms`.
 
 ### 3.2 Parsing & Identity
@@ -124,8 +125,8 @@ All notification state mutations execute on one single background thread (`attun
 
 ### 4.1 Expo Module API Surface ([`AttuneNativeModule.kt`](../AttuneNativeModule.kt))
 - **Live Events**: `onNotificationRanked`, `onInboxChanged`, `onNativeStatusChanged`.
-- **Inbox & Records**: `getInbox(limit)`, `getNotificationRecords(limit)`, `deleteNotificationRecord(id)`, `clearNotificationRecords()`, `setNotificationAdaptationEnabled(enabled)`, `getNotificationHealth()`.
-- **Notification Actions**: `openNotification(id)`, `replyToNotification(id, text)`, `markNotificationRead(id)`, `submitNotificationFeedback(id, feedback)`.
+- **Inbox & Records**: `getInbox(limit)`, `getNotificationRecords(limit)`, `deleteNotificationRecord(id)`, `clearNotificationRecords()`, `setNotificationAdaptationEnabled(enabled)` (also schedules `reviewVisibleNotifications()`), `reviewVisibleNotifications()`, `dismissOriginalNotification(id, postedAtMs)`, `getNotificationHealth()`.
+- **Notification Actions**: `openNotification(id)`, `replyToNotification(id, text)`, `markNotificationRead(id)`, `submitNotificationFeedback(id, feedback)`. `notify.tsx` routes item actions (`open`, `markRead`, `dismissOriginal`, `remove`) through a shared `runForItem` guard/refresh helper.
 - **People & Learning**: `getPeople()`, `setConversationTier(key, tier)`, `setConversationRule(key, rule)`, `clearNotificationLearning()`.
 - **Hydration Concurrency Guard ([`nativeHydration.ts`](../../../../src/state/nativeHydration.ts))**: Tracks `inboxReadGeneration` so an out-of-order snapshot read cannot overwrite newer live `onNotificationRanked` events.
 
@@ -148,32 +149,32 @@ Layer 1 Vitest tests verify pure mapping ([`notifyMapping.ts`](../../../../src/s
 
 ## 5. Testing Suites Approach & Evaluation
 
-Priority Inbox verifies across four automated layers (`11` Priority Inbox Vitest tests inside the `191`-test mobile TypeScript suite, `205` Kotlin JUnit/Robolectric test executions across `18` classes in `17` files, `6` Android instrumented tests across `4` classes, and an `8`-check adb E2E script).
+Priority Inbox verifies across four automated layers (`12` Priority Inbox Vitest tests inside the `192`-test mobile TypeScript suite, `210` Kotlin JUnit/Robolectric test executions across `18` classes in `17` files, `6` Android instrumented tests across `4` classes, and an `8`-check adb E2E script).
 
 ### Layer 1: Mobile TypeScript, Mapping, Hydration & Emoji Guard
 - [`notifyMapping.test.ts`](../../../../src/state/notifyMapping.test.ts) (`9` tests): Inbox entry mapping, restart text behavior, live deduplication, semantic evidence attachment, and enum normalization.
-- [`nativeHydration.notify.test.ts`](../../../../src/state/nativeHydration.notify.test.ts) (`2` tests): `inboxReadGeneration` race guard between async snapshots and live `onNotificationRanked` events.
+- [`nativeHydration.notify.test.ts`](../../../../src/state/nativeHydration.notify.test.ts) (`3` tests): `inboxReadGeneration` race guard between async snapshots and live `onNotificationRanked` events, plus retained-source visibility preservation.
 - Static repo gates: `tsc --noEmit`, `expo lint`, and `npm run check:emoji`.
 - Gap: React Native JSX components, confirmation dialogs, and filters in `notify.tsx` have no Jest/RNTL component tests and rely on manual in-app verification.
 
-### Layer 2: Kotlin JVM, Robolectric & Desktop ONNX (`18` classes / `17` files, `205` executions)
+### Layer 2: Kotlin JVM, Robolectric & Desktop ONNX (`18` classes / `17` files, `210` executions)
 
 | Test Class | File | Count | Scope |
 |---|---|---:|---|
 | `BertWordPieceTokenizerTest` | `BertWordPieceTokenizerTest.kt` | 14 | Full 119,547-token `vocab.txt` parity vs `tokenizer_golden.json` |
 | `SemanticIntentHeadTest` | `SemanticIntentHeadTest.kt` | 3 | SHA-256 binding, `0.0001f` parity on 8 golden vectors, NaN/OOD abstention |
 | `NotificationSemanticsTest` | `NotificationSemanticsTest.kt` | 28 | Scoped negation, speech-act, breathing contradiction, quote/past guards |
-| `CollegeNotificationContextTest` | `CollegeNotificationContextTest.kt` | 16 | English/Hinglish academic events, `noHindiEvent`, rumour/joke/undated guards |
+| `CollegeNotificationContextTest` | `CollegeNotificationContextTest.kt` | 18 | English/Hinglish academic events, `noHindiEvent`, rumour/joke/undated guards |
 | `NotificationSemanticFusionTest` | `NotificationSemanticFusionTest.kt` | 10 | Guard precedence, disagreement abstention, anti-invention checks |
-| `NotificationParsingContextTest` | `NotificationParsingContextTest.kt` | 15 | Chronological sort, newest-only scoring, 15 min / 6-msg context bounds |
+| `NotificationParsingContextTest` | `NotificationParsingContextTest.kt` | 16 | Chronological sort, newest-only scoring, 15 min / 6-msg context bounds |
 | `NotificationRankingTest` | `NotificationRankingTest.kt` | 15 | Thresholds, `KEEP_ORIGINAL` guards, `scorePrecedenceOrderHandlesCollidingRulesContextAndFloors` |
 | `NotificationPersonalRankingTest` | `NotificationPersonalRankingTest.kt` | 22 | `SenderTier`, `ChatRule`, `SourceAppCategory`, app-prior bypass on strong signals |
 | `NotificationPersonalizationTest` | `NotificationPersonalizationTest.kt` | 2 | Profile resolution and conversation-over-sender rule precedence |
 | `NotificationPipelineRegressionTest` | `NotificationPipelineRegressionTest.kt` | 18 | Regression invariants + `rawThreadAndLiveDisplayContentNeverEnterDerivedHistory` |
 | `RankingEvaluationTest` | `RankingEvaluationTest.kt` | 3 | 51-case rule set (`MessageAnalyzer` + `NotificationScorer`: observed `recall = 1.00`, `noiseHeld = 1.00`, `0` false suppress); guarded rule-only (`recall = 0.24`, `noiseHeld = 0.00`, `0` false suppress) |
 | `NotificationModelStateAndBurstTest` | `NotificationModelStateAndBurstTest.kt` | 2 | Semantic runtime status snapshot and 60 s cooldown delivery gating |
-| `AttuneNotificationListenerConcurrencyTest` | `AttuneNotificationListenerConcurrencyTest.kt` | 6 | Supersession (pre + mid-flight), `onRemoved`, `5 s` cutoff, `33` accepted / `34th` overflow, `postAction` bypass, same-priority FIFO order |
-| `NotificationInboxTest` | `NotificationInboxTest.kt` | 17 | AES-GCM disk encryption, atomic write rollback, corrupt-file preservation, 7-day expiry |
+| `AttuneNotificationListenerConcurrencyTest` | `AttuneNotificationListenerConcurrencyTest.kt` | 7 | Supersession (pre + mid-flight), `onRemoved`, `5 s` cutoff, `33` accepted / `34th` overflow, `postAction` bypass, same-priority FIFO order, dismissal/review coordination |
+| `NotificationInboxTest` | `NotificationInboxTest.kt` | 18 | AES-GCM disk encryption, atomic write rollback, corrupt-file preservation, 7-day expiry, source-retention tracking |
 | `PersonalizationTest` | `NotificationInboxTest.kt` | 11 | Idempotent feedback, decay, wire parsing, `repeatedNegativeFeedbackSaturatesAtMinusTwentyDecaysAndCannotSuppressStrongDeadline` |
 | `NotificationEngineSimulationTest` | `NotificationEngineSimulationTest.kt` | 6 | Full `NotificationEngine` orchestration, cooldown, `cancelSource` rollback, restart fallback, `attuneHistoryNeverPersistsRawMessageTextSenderOrConversationTitle` |
 | `NotificationAndroidDeviceSimulationTest` | `NotificationAndroidDeviceSimulationTest.kt` | 7 | Robolectric `sdk = [35]` + desktop `onnxruntime` CPU baseline (`<= 0.002f` including gate boundaries), held-out 32-case SHA-256-pinned evaluation, receiver routing |
@@ -261,7 +262,7 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
   ```bash
   ./scripts/test-priority-inbox.sh --no-boot
   ```
-- **No-device fast loop (Emoji guard + TS/Vitest/lint + 205 Kotlin JVM/Robolectric/ONNX executions)**:
+- **No-device fast loop (Emoji guard + TS/Vitest/lint + 210 Kotlin JVM/Robolectric/ONNX executions)**:
   ```bash
   npm run check:emoji && \
   (cd apps/mobile && npm run typecheck && npm test && npm run lint) && \
@@ -276,7 +277,7 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 
 ## 8. Verified Run Results (`2026-12-07`)
 
-- **Latest Tested Kotlin & TS Fast-Loop**: Refactored `NotificationPresenter.kt` + `NotifyCards.tsx` passed `npm run check:emoji` (`378` files), `tsc --noEmit`, `vitest run` (`191/191`), `expo lint`, and `:attune-native:testDebugUnitTest` (`62` classes / `676` executions). Emulator APKs below (`5f8f148`) predate this structural extraction.
+- **Latest Tested Kotlin & TS Fast-Loop**: Refactored `AttuneNotificationListenerService.kt`, `NotificationEngine.kt`, `NotificationPresenter.kt`, `NotifyCards.tsx`, and `notify.tsx` (after merging `origin/main` `6191d84` into `aman`) passed `npm run check:emoji` (`380` text files, `0` emoji), `tsc --noEmit`, `vitest run` (`27` files / `192` tests incl. `12` Priority Inbox tests), `expo lint`, and `:attune-native:testDebugUnitTest` (`62` classes / `682` executions total; `18` classes / `210` executions in `notification.*`). Emulator APKs below (`5f8f148`) predate `6191d84` and this refactoring.
 - **Tested Emulator Commit (Layer 3 & 4 APK build)**: `5f8f148f1f7109467d877b5940b1d0089d55fd12` (APKs freshly rebuilt after FIFO test, no-network gate, SDK `24..35` engine matrix, and max-delta parity instrumentation)
 - **Tested Debug APK (`app-debug.apk`) SHA-256**: `5d19533eacb0f91d959adf8e4a44c14eecb93f61815cef94776589fa2a07e403`
 - **Tested `androidTest` APK (`attune-native-debug-androidTest.apk`) SHA-256**: `243a95f046a9ade828cfb7cf012d5dc4d23e5bdc300d35a63888871b66d48a89`
