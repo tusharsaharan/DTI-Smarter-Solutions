@@ -26,15 +26,15 @@ flowchart LR
 
 ### 1.1 File Inventory
 
-- **Android Native (`app/attune/attunenative/notification/`, 22 files)**:
+- **Android Native (`app/attune/attunenative/notification/`, 23 files)**:
   - Ingress, Channels & Health: [`AttuneNotificationListenerService.kt`](./src/main/java/app/attune/attunenative/notification/AttuneNotificationListenerService.kt), [`NotificationAccess.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAccess.kt), [`NotificationActionReceiver.kt`](./src/main/java/app/attune/attunenative/notification/NotificationActionReceiver.kt)
-  - Orchestration & Policy: [`NotificationEngine.kt`](./src/main/java/app/attune/attunenative/notification/NotificationEngine.kt), [`NotificationAdaptation.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAdaptation.kt), [`PendingActionRegistry.kt`](./src/main/java/app/attune/attunenative/notification/PendingActionRegistry.kt)
+  - Orchestration, Presentation & Policy: [`NotificationEngine.kt`](./src/main/java/app/attune/attunenative/notification/NotificationEngine.kt), [`NotificationPresenter.kt`](./src/main/java/app/attune/attunenative/notification/NotificationPresenter.kt), [`NotificationAdaptation.kt`](./src/main/java/app/attune/attunenative/notification/NotificationAdaptation.kt), [`PendingActionRegistry.kt`](./src/main/java/app/attune/attunenative/notification/PendingActionRegistry.kt)
   - Parsing & Thread Context: [`NotificationParsing.kt`](./src/main/java/app/attune/attunenative/notification/NotificationParsing.kt), [`NotificationParsingCore.kt`](./src/main/java/app/attune/attunenative/notification/NotificationParsingCore.kt)
   - Rules & ONNX Semantics: [`NotificationSemantics.kt`](./src/main/java/app/attune/attunenative/notification/NotificationSemantics.kt), [`CollegeNotificationContext.kt`](./src/main/java/app/attune/attunenative/notification/CollegeNotificationContext.kt), [`BertWordPieceTokenizer.kt`](./src/main/java/app/attune/attunenative/notification/BertWordPieceTokenizer.kt), [`AndroidNotificationSemanticModel.kt`](./src/main/java/app/attune/attunenative/notification/AndroidNotificationSemanticModel.kt), [`SemanticIntentHead.kt`](./src/main/java/app/attune/attunenative/notification/SemanticIntentHead.kt), [`NotificationSemanticFusion.kt`](./src/main/java/app/attune/attunenative/notification/NotificationSemanticFusion.kt), [`MessageUnderstanding.kt`](./src/main/java/app/attune/attunenative/notification/MessageUnderstanding.kt)
   - Scoring, Personalization & Records: [`NotificationRanking.kt`](./src/main/java/app/attune/attunenative/notification/NotificationRanking.kt), [`NotificationPersonalRanking.kt`](./src/main/java/app/attune/attunenative/notification/NotificationPersonalRanking.kt), [`Personalization.kt`](./src/main/java/app/attune/attunenative/notification/Personalization.kt), [`NotificationRecords.kt`](./src/main/java/app/attune/attunenative/notification/NotificationRecords.kt)
   - Encrypted Persistence: [`NotificationInbox.kt`](./src/main/java/app/attune/attunenative/notification/NotificationInbox.kt), [`SecureStorage.kt`](./src/main/java/app/attune/attunenative/notification/SecureStorage.kt), [`LegacyNotificationDigest.kt`](./src/main/java/app/attune/attunenative/notification/LegacyNotificationDigest.kt)
 - **Bundled Model Assets (`assets/notification_semantics/`)**: SHA-256 verified `encoder.onnx`, `vocab.txt`, `intent_head.json`, `references.json`, and `manifest.json`.
-- **Expo Bridge & React Native**: [`AttuneNativeModule.kt`](../AttuneNativeModule.kt), [`notifyMapping.ts`](../../../../src/state/notifyMapping.ts), [`nativeHydration.ts`](../../../../src/state/nativeHydration.ts), [`notify.tsx`](../../../../src/app/feature/notify.tsx).
+- **Expo Bridge & React Native**: [`AttuneNativeModule.kt`](../AttuneNativeModule.kt), [`notifyMapping.ts`](../../../../src/state/notifyMapping.ts), [`nativeHydration.ts`](../../../../src/state/nativeHydration.ts), [`NotifyCards.tsx`](../../../../src/components/NotifyCards.tsx), [`notify.tsx`](../../../../src/app/feature/notify.tsx).
 
 ---
 
@@ -276,7 +276,8 @@ Run via `./gradlew :attune-native:connectedDebugAndroidTest -Pandroid.testInstru
 
 ## 8. Verified Run Results (`2026-12-07`)
 
-- **Tested Git Commit (precedes this doc revision)**: `5f8f148f1f7109467d877b5940b1d0089d55fd12` (APKs freshly rebuilt after FIFO test, no-network gate, SDK `24..35` engine matrix, and max-delta parity instrumentation)
+- **Latest Tested Kotlin & TS Fast-Loop**: Refactored `NotificationPresenter.kt` + `NotifyCards.tsx` passed `npm run check:emoji` (`378` files), `tsc --noEmit`, `vitest run` (`191/191`), `expo lint`, and `:attune-native:testDebugUnitTest` (`62` classes / `676` executions). Emulator APKs below (`5f8f148`) predate this structural extraction.
+- **Tested Emulator Commit (Layer 3 & 4 APK build)**: `5f8f148f1f7109467d877b5940b1d0089d55fd12` (APKs freshly rebuilt after FIFO test, no-network gate, SDK `24..35` engine matrix, and max-delta parity instrumentation)
 - **Tested Debug APK (`app-debug.apk`) SHA-256**: `5d19533eacb0f91d959adf8e4a44c14eecb93f61815cef94776589fa2a07e403`
 - **Tested `androidTest` APK (`attune-native-debug-androidTest.apk`) SHA-256**: `243a95f046a9ade828cfb7cf012d5dc4d23e5bdc300d35a63888871b66d48a89`
 - **Environment**: Apple Silicon macOS host + `attune_api35` (`arm64-v8a` Android 15 / API 35 emulator) via `./scripts/test-priority-inbox.sh --no-boot`

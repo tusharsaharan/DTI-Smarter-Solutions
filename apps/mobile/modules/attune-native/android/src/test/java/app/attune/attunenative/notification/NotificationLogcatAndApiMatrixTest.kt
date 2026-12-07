@@ -105,6 +105,7 @@ class NotificationLogcatAndApiMatrixTest {
     val consolePattern = Regex("""\bconsole\.(log|warn|error|info|debug)\b""")
     val jsFiles = listOf(
       "apps/mobile/src/app/feature/notify.tsx",
+      "apps/mobile/src/components/NotifyCards.tsx",
       "apps/mobile/src/state/notifyMapping.ts",
       "apps/mobile/src/state/nativeHydration.ts"
     )
