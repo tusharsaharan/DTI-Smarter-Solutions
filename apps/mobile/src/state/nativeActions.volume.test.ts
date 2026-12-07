@@ -30,20 +30,21 @@ describe('Ambient Volume microphone permission flow', () => {
     expect(getState().permissions.microphone).toBe('granted');
   });
 
-  it('stays off and never starts sensing when the microphone is denied', async () => {
+  it('enables context mode without starting microphone sensing when permission is denied', async () => {
     harness.requestMicrophone.mockResolvedValue('denied');
     const enabled = await toggleFeature('volume', true);
-    expect(enabled).toBe(false);
-    expect(harness.native.startService).not.toHaveBeenCalled();
+    expect(enabled).toBe(true);
+    expect(harness.native.startService).toHaveBeenCalledWith('ambient_context');
     expect(getState().permissions.microphone).toBe('denied');
-    expect(getState().features.volume.enabled).toBe(false);
+    expect(getState().features.volume.enabled).toBe(true);
   });
 
-  it('treats a permanent denial as denied and does not start sensing', async () => {
+  it('uses context mode for a permanent denial without opening settings automatically', async () => {
     harness.requestMicrophone.mockResolvedValue('settings');
     const enabled = await toggleFeature('volume', true);
-    expect(enabled).toBe(false);
-    expect(harness.native.startService).not.toHaveBeenCalled();
+    expect(enabled).toBe(true);
+    expect(harness.requestMicrophone).toHaveBeenCalledWith(false);
+    expect(harness.native.startService).toHaveBeenCalledWith('ambient_context');
     expect(getState().permissions.microphone).toBe('denied');
   });
 

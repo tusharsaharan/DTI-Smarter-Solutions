@@ -4,7 +4,7 @@ import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
 import { Headphones, Minus, Mic, MicOff, Plus, Volume2 } from 'lucide-react-native';
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
-import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { FeatureHero } from '@/components/FeatureHero';
 import { AmbientProfiles } from '@/components/AmbientProfiles';
 import { useAttune } from '@/state/store';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
@@ -25,6 +25,7 @@ const ENV_LABEL: Record<NoiseEnvironment, string> = {
 const DB_LO = 30;
 const DB_HI = 90;
 const mic = permissionList.find((p) => p.key === 'microphone')!;
+const warnings = permissionList.find((p) => p.key === 'postNotifications')!;
 
 function ambientStatus(sample: { reason?: string; confidence?: number | null; source?: string }) {
   const reason = sample.reason ?? '';
@@ -42,6 +43,7 @@ export default function VolumeScreen() {
   const { width } = useWindowDimensions();
   const samples = useAttune((s) => s.volume);
   const micStatus = useAttune((s) => s.permissions.microphone);
+  const needsWarningPermission = useAttune((s) => s.features.volume.missing.includes('postNotifications'));
   const [minVol, setMinVol] = useState(0.15);
   const [maxVol, setMaxVol] = useState(0.9);
   const [leaveHeadphones, setLeaveHeadphones] = useState(true);
@@ -73,13 +75,12 @@ export default function VolumeScreen() {
 
   return (
     <Screen
+      compact
       title="Ambient Volume"
-      eyebrow={featureEyebrow('volume')}
-      eyebrowColor={accent.text}
       back
       bottomInset={space[4]}
       hero={
-        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(mic)} personaNote="whose phone rang loudest in the quietest room">
+        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(needsWarningPermission ? warnings : mic)}>
           <View style={{ marginTop: space[4], gap: space[2] }} accessible accessibilityLabel={last ? `${last.db} decibels, ${ENV_LABEL[last.environment]}` : 'No noise reading yet'}>
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
               <Text
@@ -111,9 +112,7 @@ export default function VolumeScreen() {
               <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                 <Text variant="bodyMedium">Microphone access is off</Text>
                 <Text variant="callout" tone="secondary">
-                  Room noise cannot be measured without microphone access, so live sensing stays off.
-                  Scheduled profiles still apply their saved ringer levels. Allow the microphone in
-                  Android settings to turn live sensing back on.
+                  Scheduled profiles still work. Enable the microphone for live noise readings.
                 </Text>
               </View>
             </View>
@@ -141,7 +140,6 @@ export default function VolumeScreen() {
             <EmptyState
               icon={<Mic size={control.iconLarge} color={accent.text} strokeWidth={control.stroke} />}
               title="No readings yet"
-              body="Every half minute or so Attune listens for one second and notes how loud the room is. The trace builds up here."
             />
           )}
         </Card>
@@ -151,10 +149,7 @@ export default function VolumeScreen() {
       <Reveal index={3}>
         <Card>
           <CurveView width={inner} min={minVol} max={maxVol} now={last?.db ?? null} color={c.chart.primary} />
-          <Text variant="callout" tone="secondary" style={{ marginTop: space[3] }}>
-            Attune masks detected speech and uses the remaining background floor, so one person talking
-            does not make your ringer louder. Calendar events and Focus protect the quiet policy.
-          </Text>
+
         </Card>
       </Reveal>
 
@@ -171,8 +166,7 @@ export default function VolumeScreen() {
           <Row
             last
             icon={<Headphones size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
-            title="Headphones: leave volume alone"
-            subtitle="Attune never changes volume while headphones are connected."
+            title="Keep headphone volume unchanged"
             trailing={<Switch value={leaveHeadphones} onChange={(next) => { setLeaveHeadphones(next); void saveConfig(minVol, maxVol, next); }} color={accent.base} accessibilityLabel="Leave volume alone with headphones" />}
           />
         </Card>

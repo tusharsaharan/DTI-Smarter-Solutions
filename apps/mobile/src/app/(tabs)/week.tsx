@@ -1,14 +1,13 @@
-import { useMemo, useState } from 'react';
-import { View, useWindowDimensions } from 'react-native';
-import { BarChart3, Eye, Moon } from 'lucide-react-native';
+import { useState } from 'react';
+import { Modal, Pressable, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import { Bell, Check, ChevronRight, Eye, Keyboard, Menu, Moon, Volume2 } from 'lucide-react-native';
 import { control, layout, radius, space, useTheme } from '@/theme';
 import { useAttune } from '@/state/store';
-import { minutes, percent } from '@/lib/format';
-import { Screen } from '@/ui/Screen';
-import { Reveal } from '@/ui/Reveal';
-import { Text } from '@/ui/Text';
-import { Ring } from '@/ui/Ring';
-import { SectionHeader, EmptyState } from '@/ui/Section';
+import { minutes } from '@/lib/format';
+import { Card, PressableScale, Row, Screen, Text } from '@/ui';
+import { SectionPicker } from '@/components/SectionPicker';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
 import type { FocusEvent, VolumeSample } from '@/state/types';
 import { numeralVariant, numeralWidth } from '@/ui/numeralVariant';
@@ -53,12 +52,52 @@ function Stat({ value, label, color }: { value: string; label: string; color?: s
   );
 }
 
-function Hairline() {
+const sections = ['Screen time', 'Inbox', 'Focus', 'More'] as const;
+const periods = ['Today', 'Last 7 days'] as const;
+
+function ActivityMenu({ section, onSelect }: {
+  section: (typeof sections)[number];
+  onSelect: (value: (typeof sections)[number]) => void;
+}) {
   const { c } = useTheme();
-  return <View style={{ height: control.hairline, backgroundColor: c.border, marginVertical: space[6] }} />;
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return (
+    <>
+      <PressableScale onPress={() => setOpen(true)} accessibilityLabel="Activity sections"
+        accessibilityHint={`Current section: ${section}`} accessibilityState={{ expanded: open }}
+        style={{ width: control.touchTarget, height: control.touchTarget, alignItems: 'center',
+          justifyContent: 'center', borderRadius: radius.pill, backgroundColor: c.surfaceRaised }}>
+        <Menu size={control.icon} color={c.text} strokeWidth={control.stroke} />
+      </PressableScale>
+      <Modal transparent visible={open} onRequestClose={close}>
+        <View style={{ flex: 1 }}>
+          <Pressable accessibilityLabel="Close activity menu" accessibilityRole="button" onPress={close}
+            style={{ position: 'absolute', inset: 0 }} />
+          <Card raised accessibilityViewIsModal style={{ position: 'absolute', elevation: space[3],
+            top: insets.top + layout.headerHeight + space[1],
+            right: Math.max(layout.gutter, (width - layout.maxContent) / 2) + insets.right,
+            width: Math.min(space[11] * 4, width - layout.gutter * 2 - insets.left - insets.right),
+            paddingVertical: 0, borderColor: c.borderStrong }}>
+            {sections.map((item, index) => (
+              <Row key={item} title={item} last={index === sections.length - 1}
+                trailing={item === section ? <Check size={control.iconSmall} color={c.text} strokeWidth={control.stroke} /> : undefined}
+                onPress={() => { onSelect(item); close(); }} />
+            ))}
+          </Card>
+        </View>
+      </Modal>
+    </>
+  );
 }
 
-export default function Week() {
+function dateKey(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export default function Activity() {
   const { c, feature } = useTheme();
   const attention = useAttune((s) => s.attention);
   const notifications = useAttune((s) => s.notifications);
@@ -66,192 +105,94 @@ export default function Week() {
   const dndActive = useAttune((s) => s.dndActive);
   const volume = useAttune((s) => s.volume);
   const keyboard = useAttune((s) => s.keyboard);
-  const [now] = useState(() => Date.now());
+  const [section, setSection] = useState<(typeof sections)[number]>('Screen time');
+  const [period, setPeriod] = useState<(typeof periods)[number]>('Today');
 
-  const day = attention.length ? attention[0] : null;
-  const week = useMemo(() => summarizeAttention(attention), [attention]);
-  const hasAttentionData = !!day && day.source !== 'usage';
-  const sky = feature('attention');
-  const ember = feature('notify');
-  const mint = feature('focus');
-  const honey = feature('volume');
-  const iris = feature('keyboard');
-
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (period === 'Today' ? 0 : 6));
+  const from = dateKey(start);
+  const through = dateKey(now);
+  const days = attention.filter((day) => day.date >= from && day.date <= through);
+  const summary = summarizeAttention(days);
+  const hasEstimate = summary.classifiedMin > 0 || days.some((day) => day.source !== 'usage' && day.attendedMin > 0);
+  const chartMax = Math.max(1, ...summary.hourly);
   const priority = notifications.filter((n) => n.verdict === 'priority').length;
   const held = notifications.filter((n) => n.verdict === 'digest').length;
-  const dnd = useMemo(() => dndMinutes(focusLog, dndActive, now), [focusLog, dndActive, now]);
-  const letThrough = focusLog.filter((e) => e.action === 'let_through').length;
-  const adaptations = useMemo(() => volumeChanges(volume), [volume]);
-
-  const hourlyMax = day ? Math.max(...day.hourly, 1) : 1;
-  const peakHour = day ? day.hourly.indexOf(Math.max(...day.hourly)) : -1;
-  const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? 'am' : 'pm'}`;
+  const calls = focusLog.filter((event) => event.action === 'let_through').length;
+  const dnd = dndMinutes(focusLog, dndActive, now.getTime());
+  const arrow = <ChevronRight size={control.iconSmall} color={c.textSecondary} strokeWidth={control.stroke} />;
 
   return (
-    <Screen title="A little perspective" eyebrow="Care" bottomInset={TAB_BAR_SPACE}>
-      <Text variant="callout" tone="secondary">
-        Attention totals cover {week.days} recorded {week.days === 1 ? 'day' : 'days'} on this phone. Unmatched foreground time remains unknown.
-      </Text>
-      {week.days > 1 && (
-        <Text variant="story">
-          This period: {minutes(week.attendedMin)} attended from {minutes(week.screenOnMin)} foreground, with {minutes(week.unknownMin)} unknown.
-        </Text>
-      )}
-      {/* Attention */}
-      <Reveal index={0}>
-        {day && day.screenOnMin > 0 ? (
-          <View style={{ gap: space[6] }}>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space[6] }}>
-              <Ring
-                size={space[10] * 2}
-                stroke={space[3]}
-                progress={(hasAttentionData ? day.attendedMin : day.screenOnMin) / day.screenOnMin}
-                color={c.chart.primary}
-                ghost={1}
-                ghostColor={c.borderStrong}
-              >
-                <Text variant="statCompact" tabular allowFontScaling={false}>
-                  {percent((hasAttentionData ? day.attendedMin : day.screenOnMin) / day.screenOnMin)}
-                </Text>
-                <Text variant="caption" tone="tertiary">
-                  {hasAttentionData ? (day.source === 'camera' ? 'observed' : 'estimated') : 'foreground'}
-                </Text>
-              </Ring>
-              <View style={{ flex: 1, minWidth: space[9] * 5, gap: space[3] }}>
-                <Text variant="story">{hasAttentionData ? `Estimated attention: ${minutes(day.attendedMin)}.` : `Android foreground time was ${minutes(day.screenOnMin)}.`}</Text>
-                <Text variant="callout" tone="secondary">
-                  {hasAttentionData ? 'Only sampled portions of the day are classified. Remaining foreground time can include unobserved use.' : 'This is a usage baseline, not a gaze measurement.'}
-                </Text>
-              </View>
+    <Screen title="Activity" compact bottomInset={TAB_BAR_SPACE}
+      action={<ActivityMenu section={section} onSelect={setSection} />}>
+      {section === 'Screen time' && (
+        <>
+          <SectionPicker options={periods} value={period} onChange={setPeriod} />
+          <Card raised style={{ gap: space[4] }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4] }}>
+              <Stat value={summary.days ? minutes(summary.screenOnMin) : '—'} label="Screen time" color={feature('attention').text} />
+              <Stat value={hasEstimate ? minutes(summary.attendedMin) : '—'} label="Estimated attention" />
             </View>
-            <Text variant="caption" tone="tertiary">
-              {hasAttentionData ? (day.source === 'camera' ? 'On-device iris and head-direction observations; accuracy varies with lighting and position.' : 'Includes motion and interaction estimates. Sensors cannot measure gaze.') : 'Android foreground time only; no gaze measurement is claimed.'}
+            <Text variant="caption" tone="secondary">
+              {summary.days === 0 ? 'No screen time recorded' : !hasEstimate ? 'Android usage only' :
+                `${minutes(summary.unknownMin)} unclassified`}
             </Text>
-          </View>
-        ) : (
-          <EmptyState
-            icon={<Eye size={control.iconLarge} color={sky.text} strokeWidth={control.stroke} />}
-            title="No attention data yet"
-            body="Enable True Screen Time to compare Android foreground time with camera observations or sensor estimates. Unobserved time stays unclassified."
-          />
-        )}
-      </Reveal>
-
-      {/* Hourly */}
-      <Reveal index={1}>
-        <SectionHeader title="Through the recorded day" />
-        {day && day.hourly.some((h) => h > 0) ? (
-          <View style={{ marginTop: space[5], gap: space[4] }}>
-            <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: control.chart.hourly.height, gap: control.chart.hourly.gap }}>
-              {day.hourly.map((m, h) => (
-                <View
-                  key={h}
-                  style={{
-                    flex: 1,
-                    height: m > 0 ? Math.max(control.chart.hourly.minHeight, (m / hourlyMax) * control.chart.hourly.height) : control.chart.hourly.emptyHeight,
-                    borderRadius: control.chart.hourly.radius,
-                    backgroundColor: h === peakHour ? c.chart.primary : m > 0 ? c.chart.secondary : c.surfacePressed,
-                  }}
-                />
-              ))}
-            </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-              {[0, 6, 12, 18].map((h) => (
-                <Text key={h} variant="caption" tone="tertiary">
-                  {hourLabel(h)}
-                </Text>
-              ))}
-              <Text variant="caption" tone="tertiary">
-                12am
-              </Text>
-            </View>
-            <Text variant="callout" tone="secondary">
-              Busiest recorded hour: {hourLabel(peakHour)}, with {minutes(day.hourly[peakHour])} of {hasAttentionData ? 'observed or estimated attention' : 'Android foreground time'}.
-            </Text>
-          </View>
-        ) : (
-          <EmptyState
-            icon={<BarChart3 size={control.iconLarge} color={c.textTertiary} strokeWidth={control.stroke} />}
-            title="Nothing to chart yet"
-            body="Hourly foreground time, observations or estimates appear here as they are recorded."
-          />
-        )}
-      </Reveal>
-
-      {/* Protected */}
-      <Reveal index={2}>
-        <SectionHeader title="Recorded notifications" />
-        <View style={{ marginTop: space[5] }}>
-          {notifications.length > 0 ? (
-            <>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[5] }}>
-                <Stat value={String(held)} label="held for later" color={ember.text} />
-                <Stat value={String(priority)} label="ranked as priority" />
-              </View>
-              {held > 0 && (
-                <View style={{ flexDirection: 'row', height: control.chart.compactStackHeight, borderRadius: radius.pill, overflow: 'hidden', marginTop: space[4], backgroundColor: c.surfacePressed }}>
-                  <View style={{ flex: held, backgroundColor: ember.soft }} />
-                  <View style={{ flex: Math.max(priority, 0.0001), backgroundColor: ember.base }} />
+          </Card>
+          <Card style={{ gap: space[4] }}>
+            <Text variant="title3">{period === 'Today' ? 'By hour' : 'By hour across 7 days'}</Text>
+            {summary.hourly.some((value) => value > 0) ? (
+              <View accessible accessibilityLabel="Recorded activity by hour" style={{ gap: space[3] }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: control.chart.hourly.height, gap: control.chart.hourly.gap }}>
+                  {summary.hourly.map((value, hour) => (
+                    <View key={hour} style={{ flex: 1, borderRadius: radius.xs,
+                      height: Math.max(control.chart.hourly.emptyHeight, value / chartMax * control.chart.hourly.height),
+                      backgroundColor: value > 0 ? c.chart.primary : c.surfacePressed }} />
+                  ))}
                 </View>
-              )}
-            </>
-          ) : (
-            <EmptyState
-              title="No notifications ranked yet"
-              body="When messages arrive, you will see how many were held for later and which ones broke through."
-            />
-          )}
-        </View>
-      </Reveal>
-
-      <Reveal index={3}>
-        <Hairline />
-        {focusLog.length > 0 && dnd > 0 ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[5] }}>
-             <Stat value={minutes(dnd)} label="logged in DND" color={mint.text} />
-            <Stat value={String(letThrough)} label={letThrough === 1 ? 'call let through' : 'calls let through'} />
-          </View>
-        ) : (
-          <EmptyState
-            icon={<Moon size={control.iconLarge} color={mint.text} strokeWidth={control.stroke} />}
-            title="No quiet time logged"
-            body="Smart Focus records the DND sessions it owns. Logged durations will appear here."
-          />
-        )}
-      </Reveal>
-
-      <Reveal index={4}>
-        <Hairline />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[5] }}>
-          {volume.length > 1 ? (
-            <Stat value={String(adaptations)} label="recorded ringer changes" color={honey.text} />
-          ) : (
-            <View style={{ flex: 1, minWidth: 0, gap: space[3] }}>
-              <Text variant="title3">No volume changes yet</Text>
-              <Text variant="callout" tone="secondary">
-                Ambient Volume will log each time your ringer adapts to the room.
-              </Text>
-            </View>
-          )}
-        </View>
-      </Reveal>
-
-      <Reveal index={5}>
-        <Hairline />
-        {keyboard ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[5] }}>
-            <Stat value={String(keyboard.correctionsAvoided)} label="corrections avoided" color={iris.text} />
-            <Stat value={String(keyboard.keystrokesSaved)} label="keystrokes saved" />
-          </View>
-        ) : (
-          <View style={{ gap: space[3] }}>
-            <Text variant="title3">No keyboard totals yet</Text>
-            <Text variant="callout" tone="secondary">
-              Corrections avoided and keystrokes saved show up once you have typed with Attune Keyboard.
-            </Text>
-          </View>
-        )}
-      </Reveal>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  {['12 am', '6 am', '12 pm', '6 pm'].map((label) => <Text key={label} variant="caption" tone="secondary">{label}</Text>)}
+                </View>
+              </View>
+            ) : <Text variant="callout" tone="secondary">No hourly data</Text>}
+          </Card>
+          <Card style={{ paddingVertical: 0 }}>
+            <Row title="Open True Screen Time" icon={<Eye size={control.icon} color={c.text} />} trailing={arrow}
+              onPress={() => router.push('/feature/attention')} last />
+          </Card>
+        </>
+      )}
+      {section === 'Inbox' && (
+        <>
+          <Card raised style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4] }}>
+            <Stat value={String(priority)} label="Priority" />
+            <Stat value={String(held)} label="Held for later" />
+          </Card>
+          <Card style={{ paddingVertical: 0 }}>
+            <Row title="Open Priority Inbox" icon={<Bell size={control.icon} color={c.text} />} trailing={arrow}
+              onPress={() => router.push('/feature/notify')} last />
+          </Card>
+        </>
+      )}
+      {section === 'Focus' && (
+        <>
+          <Card raised style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4] }}>
+            <Stat value={minutes(dnd)} label="Logged in Do Not Disturb" />
+            <Stat value={String(calls)} label="Calls let through" />
+          </Card>
+          <Card style={{ paddingVertical: 0 }}>
+            <Row title="Open Smart Focus" icon={<Moon size={control.icon} color={c.text} />} trailing={arrow}
+              onPress={() => router.push('/feature/focus')} last />
+          </Card>
+        </>
+      )}
+      {section === 'More' && (
+        <Card style={{ paddingVertical: 0 }}>
+          <Row title="Attune Keyboard" subtitle={keyboard ? `${keyboard.correctionsAvoided} corrections avoided · ${keyboard.keystrokesSaved} keys saved` : 'No typing stats'}
+            icon={<Keyboard size={control.icon} color={c.text} />} trailing={arrow} onPress={() => router.push('/feature/keyboard')} />
+          <Row title="Ambient Volume" subtitle={volume.length > 1 ? `${volumeChanges(volume)} recorded changes` : 'No volume changes'}
+            icon={<Volume2 size={control.icon} color={c.text} />} trailing={arrow} onPress={() => router.push('/feature/volume')} last />
+        </Card>
+      )}
     </Screen>
   );
 }

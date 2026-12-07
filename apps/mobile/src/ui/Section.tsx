@@ -72,14 +72,12 @@ export function Row({
 }
 
 /** Designed empty state: explains what will appear and what's needed. Never fake data. */
-export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; title: string; body: string; action?: ReactNode }) {
+export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; title: string; body?: string; action?: ReactNode }) {
   return (
     <View style={{ alignItems: 'flex-start', gap: space[3], paddingVertical: space[2] }}>
       {icon}
       <Text variant="title3">{title}</Text>
-      <Text variant="callout" tone="secondary">
-        {body}
-      </Text>
+      {body && <Text variant="callout" tone="secondary">{body}</Text>}
       {action}
     </View>
   );

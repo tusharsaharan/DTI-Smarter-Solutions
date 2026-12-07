@@ -17,7 +17,6 @@ import app.attune.attunenative.AttuneEventHub
 import app.attune.attunenative.context.AndroidContextSnapshotProvider
 import app.attune.attunenative.focus.FocusRuntime
 import app.attune.attunenative.history.NativeHistoryStore
-import java.time.ZoneId
 import kotlin.math.roundToInt
 
 interface SystemVolumeController {
@@ -107,6 +106,15 @@ class AmbientUserSettingsStore(context: Context) {
   }
 
   fun clear(): Boolean = preferences.edit().clear().commit()
+
+  fun contextEnabled(): Boolean = preferences.getBoolean("context_enabled", false)
+  fun setContextEnabled(value: Boolean): Boolean = preferences.edit().putBoolean("context_enabled", value).commit()
+  fun allowTimetableOnly(): Boolean = preferences.getBoolean("allow_timetable_only", false)
+  fun setAllowTimetableOnly(value: Boolean): Boolean = preferences.edit().putBoolean("allow_timetable_only", value).commit()
+  fun handledQuietKeys(): Set<String> = preferences.getStringSet("handled_quiet_keys", emptySet()).orEmpty().toSet()
+  fun saveHandledQuietKeys(keys: Set<String>) {
+    preferences.edit().putStringSet("handled_quiet_keys", keys.toSet()).apply()
+  }
 }
 
 object AmbientRuntime {
@@ -143,9 +151,11 @@ class AmbientSampler(
 ) {
   private val historyStore by lazy { NativeHistoryStore(context.filesDir.resolve("attune_history.json")) }
   private val sampleRate = 16_000
+  private val confirmation = AmbientVolumeConfirmation()
   private val recorderLock = Any()
   private val settingsStore = AmbientUserSettingsStore(context)
   private val profileStore = VolumeProfileStore(context)
+  private val quietPolicy = AndroidAmbientQuiet(context, volumeController, settingsStore, profileStore)
   private val contextProvider = AndroidContextSnapshotProvider(context)
   @Volatile private var stopRequested = false
   private var recorder: AudioRecord? = null
@@ -173,14 +183,20 @@ class AmbientSampler(
       return@synchronized null
     }
     // Keep the one-second privacy boundary explicit. The buffer is released after classification.
-    val buffer = ShortArray(sampleRate.coerceAtLeast(minBuffer / 2))
+    val buffer = ShortArray(sampleRate)
+    val audioManager = context.getSystemService(AudioManager::class.java)
+    val source = if (audioManager?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true") {
+      MediaRecorder.AudioSource.UNPROCESSED
+    } else {
+      MediaRecorder.AudioSource.MIC
+    }
     val localRecorder = runCatching {
       AudioRecord(
-        MediaRecorder.AudioSource.MIC,
+        source,
         sampleRate,
         AudioFormat.CHANNEL_IN_MONO,
         AudioFormat.ENCODING_PCM_16BIT,
-        buffer.size * 2
+        (buffer.size * 2).coerceAtLeast(minBuffer)
       )
     }.getOrElse {
       AmbientRuntime.markUnavailable("audio_record_create_failed")
@@ -190,18 +206,21 @@ class AmbientSampler(
     recorder = localRecorder
     try {
       localRecorder.startRecording()
-      val read = localRecorder.read(buffer, 0, buffer.size)
+      val read = localRecorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
       if (read <= 0) {
         AmbientRuntime.markUnavailable("audio_sample_empty")
         stopRequested = true
         return@synchronized null
       }
+      localRecorder.stop()
+      localRecorder.release()
+      recorder = null
       val contextSnapshot = contextProvider.snapshot()
       val focusActive = runCatching {
         FocusRuntime.get(context).status()["ownsDnd"] == true
       }.getOrDefault(false)
       val classification = AmbientAcousticClassifier.classify(
-        samples = buffer.copyOf(read),
+        samples = if (read == buffer.size) buffer else buffer.copyOf(read),
         sampleRate = sampleRate,
         context = AmbientContext(
           calendarBusy = contextSnapshot.calendarBusy,
@@ -210,6 +229,7 @@ class AmbientSampler(
         )
       )
       val db = classification.backgroundDb
+      buffer.fill(0)
       if (!db.isFinite()) {
         AmbientRuntime.markUnavailable("audio_signal_unclassifiable")
         stopRequested = true
@@ -236,26 +256,27 @@ class AmbientSampler(
       val policyDecision = AmbientVolumePolicy.protectSpeech(measuredDecision, classification, current)
       // An explicit scheduled profile owns the ring stream while its window is active. The ambient
       // curve still records the sample, but it must not override the user's saved level.
-      val profileActive = runCatching {
-        VolumeProfileResolver.resolve(profileStore.read(), System.currentTimeMillis(), ZoneId.systemDefault()) != null
-      }.getOrDefault(false)
-      val decision = if (profileActive) {
+      val profileActive = quietPolicy.hasActiveVolumeProfile()
+      val quiet = if (profileActive) null else quietPolicy.current()
+      val decision = confirmation.confirm(if (profileActive || quiet != null) {
         policyDecision.copy(targetVolume = current, changed = false, reason = "scheduled_profile_active")
       } else {
         policyDecision
-      }
-      val applied = decision.changed && volumeController.setRingVolume(decision.targetVolume, settings.leaveHeadphonesAlone)
-      val finalDecision = if (applied || !decision.changed) {
+      })
+      val finalDecision = if (quiet != null) {
+        val result = quietPolicy.decide(quiet, current, ::hasMicrophonePermission)
+        AmbientVolumeDecision(db, current, result.targetVolume, result.changed, result.reason)
+      } else if (!decision.changed || volumeController.setRingVolume(decision.targetVolume, settings.leaveHeadphonesAlone)) {
         decision
       } else {
         decision.copy(targetVolume = current, changed = false, reason = "volume_write_rejected")
       }
+      val applied = finalDecision.changed
       AmbientRuntime.lastDb = db
       AmbientRuntime.lastDecision = finalDecision
       AmbientRuntime.environment = classification.environment
       AmbientRuntime.source = classification.source
       AmbientRuntime.confidence = classification.confidence
-      AmbientRuntime.lastReason = classification.reason
       AmbientRuntime.speechDetected = classification.speechDetected
       AmbientRuntime.protectedContext = classification.protectedContext
       AmbientRuntime.error = null
@@ -268,9 +289,14 @@ class AmbientSampler(
         0f
       }
       val atMs = System.currentTimeMillis()
-      val reason = listOf(classification.reason, finalDecision.reason)
+      val reason = listOfNotNull(
+        classification.reason,
+        "background_unobservable".takeUnless { classification.backgroundObservable },
+        finalDecision.reason
+      )
         .distinct()
         .joinToString("|")
+      AmbientRuntime.lastReason = reason
       historyStore.recordAmbient(
         atMs = atMs,
         db = db,
@@ -299,14 +325,19 @@ class AmbientSampler(
         )
       )
       finalDecision
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      null
     } catch (_: Throwable) {
       AmbientRuntime.markUnavailable("audio_sample_failed")
       stopRequested = true
       null
     } finally {
-      runCatching { localRecorder.stop() }
-      runCatching { localRecorder.release() }
-      if (recorder === localRecorder) recorder = null
+      if (recorder === localRecorder) {
+        runCatching { localRecorder.stop() }
+        runCatching { localRecorder.release() }
+        recorder = null
+      }
     }
   }
 
@@ -369,7 +400,7 @@ class AttuneAmbientAudioService : Service() {
         val result = sampler?.sampleOnce()
         if (result == null && sampler?.shouldStopSampling() == true) break
         try {
-          Thread.sleep(SAMPLE_INTERVAL_MS)
+          Thread.sleep(if (result?.reason == "awaiting_noise_confirmation") 5_000L else SAMPLE_INTERVAL_MS)
         } catch (_: InterruptedException) {
           break
         }

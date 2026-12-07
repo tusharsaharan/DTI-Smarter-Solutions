@@ -1,9 +1,9 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Alert, Linking, TextInput, View } from 'react-native';
-import { Check, CheckCheck, ChevronDown, ExternalLink, Inbox, Info, Reply, Search, Send, Trash, TriangleAlert, X } from 'lucide-react-native';
+import { Bell, Check, CheckCheck, ChevronDown, ExternalLink, Inbox, Info, Reply, Search, Send, Trash, TriangleAlert, X } from 'lucide-react-native';
 import { control, layout, radius, space, type, useTheme } from '@/theme';
-import { Card, Chip, EmptyState, PressableScale, PrivacyCard, Reveal, Screen, SectionHeader, Text } from '@/ui';
-import { FeatureHero, featureEyebrow } from '@/components/FeatureHero';
+import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Screen, SectionHeader, Text } from '@/ui';
+import { FeatureHero } from '@/components/FeatureHero';
 import { setState, useAttune } from '@/state/store';
 import { getAttuneNative } from '../../../modules/attune-native';
 import { refreshNotifications } from '@/state/nativeHydration';
@@ -172,7 +172,7 @@ export default function NotifyScreen() {
   };
 
   return (
-    <Screen back title="Priority Inbox" eyebrow={featureEyebrow('notify')} eyebrowColor={a.text} hero={<FeatureHero feature="notify" onGrant={grant} />}>
+    <Screen compact back title="Priority Inbox" hero={<FeatureHero feature="notify" onGrant={grant} />}>
       {health && health.issues.length > 0 && <HealthCard issues={health.issues} lastEventAt={health.lastEventAt} />}
 
       <SectionHeader title="Priority now" />
@@ -181,12 +181,8 @@ export default function NotifyScreen() {
           <Card>
             <EmptyState
               icon={<Inbox size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />}
-              title={access === 'granted' ? 'Nothing needs you right now' : 'Waiting for notification access'}
-              body={
-                access === 'granted'
-                  ? 'Messages that matter appear here and as an Attune alert the moment they arrive.'
-                  : 'Attune reads notification text on this phone to rank it. Without access this feature cannot work, and we will not fake it.'
-              }
+              title={access === 'granted' ? 'No priority messages' : 'Notification access required'}
+              body={access === 'granted' ? '' : 'Enable access in Android settings.'}
             />
           </Card>
         </Reveal>
@@ -209,14 +205,14 @@ export default function NotifyScreen() {
       <SectionHeader title="Held for later" />
       {groups.length === 0 ? (
         <Card>
-          <EmptyState title="Nothing held" body="Low-priority notifications Attune is confident about are taken out of the shade, kept here (encrypted, for 7 days) and summed up in one quiet notification." />
+          <EmptyState title="Nothing held" />
         </Card>
       ) : (
-        <Card>
-          {groups.map(([app, list], i) => {
+        <View style={{ gap: space[3] }}>
+          {groups.map(([app, list]) => {
             const isOpen = !!openGroups[app];
             return (
-              <View key={app} style={{ borderBottomWidth: i === groups.length - 1 ? 0 : control.hairline, borderBottomColor: c.border }}>
+              <Card key={app}>
                 <PressableScale
                   accessibilityLabel={`${appDisplayName(app)}, ${list.length} held. ${isOpen ? 'Collapse' : 'Expand'}`}
                   accessibilityState={{ expanded: isOpen }}
@@ -248,99 +244,54 @@ export default function NotifyScreen() {
                     ))}
                   </View>
                 )}
-              </View>
+              </Card>
             );
           })}
-        </Card>
+        </View>
       )}
 
       {kept.length > 0 && (
         <>
           <SectionHeader title="Left in place" />
-          <Card>
-            <View style={{ gap: space[5] }}>
-              {kept.slice(0, 10).map((n) => (
-                <View key={n.id} style={{ gap: space[2] }}>
-                  <Text variant="calloutMedium">
-                    {n.sender}
-                    <Text variant="caption" tone="tertiary">{`  ${appDisplayName(n.app)} · ${ago(n.postedAt)}`}</Text>
-                  </Text>
-                  <Text variant="callout" tone={n.text ? 'secondary' : 'tertiary'}>
-                    {n.text ?? 'Text is not kept for notifications left in your shade.'}
-                  </Text>
-                  <Text variant="caption" tone="tertiary">
-                    {(n.adaptationReason && KEEP_REASON[n.adaptationReason]) ?? 'Left where the app put it.'} Score {Math.round(n.score * 100)}.
-                  </Text>
-                  <WhyList n={n} />
-                  {notes[n.id] ? (
-                    <Text variant="caption" color={a.text}>{notes[n.id]}</Text>
-                  ) : (
-                    <View style={{ flexDirection: 'row', gap: space[2] }}>
-                      <SmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => feedback(n, true)} />
-                      <SmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => feedback(n, false)} />
-                    </View>
-                  )}
-                </View>
-              ))}
-            </View>
-          </Card>
+          <View style={{ gap: space[3] }}>
+            {kept.slice(0, 10).map((n) => (
+              <NotificationTile key={n.id} n={n} subtitle={n.text ? undefined : 'Left in Android notifications'}>
+                <Text variant="caption" tone="tertiary">
+                  {(n.adaptationReason && KEEP_REASON[n.adaptationReason]) ?? 'Left where the app put it.'} Score {Math.round(n.score * 100)}.
+                </Text>
+                <WhyList n={n} />
+                {notes[n.id] ? (
+                  <Text variant="caption" color={a.text}>{notes[n.id]}</Text>
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: space[2] }}>
+                    <SmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => feedback(n, true)} />
+                    <SmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => feedback(n, false)} />
+                  </View>
+                )}
+              </NotificationTile>
+            ))}
+          </View>
         </>
       )}
 
       {handled.length > 0 && (
         <>
           <SectionHeader title="Recently handled" />
-          <Card>
-            <View style={{ gap: space[4] }}>
-              {handled.slice(0, 8).map((n) => (
-                <View key={n.id} style={{ flexDirection: 'row', gap: space[3], alignItems: 'flex-start' }}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text variant="calloutMedium">{n.sender}</Text>
-                    <Text variant="callout" tone="secondary">{n.text}</Text>
-                  </View>
-                  <Chip label={`${STATE_LABEL[n.state]} · ${ago(n.postedAt)}`} />
-                  <PressableScale onPress={() => remove(n)} accessibilityLabel="Delete from Attune" hitSlop={8}>
-                    <Trash size={16} color={c.textTertiary} strokeWidth={1.9} />
-                  </PressableScale>
-                </View>
-              ))}
-            </View>
-          </Card>
+          <View style={{ gap: space[3] }}>
+            {handled.slice(0, 8).map((n) => (
+              <NotificationTile key={n.id} n={n} subtitle={STATE_LABEL[n.state]}>
+                <SmallButton label="Delete" icon={<Trash size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
+                  fg={c.text} bg={c.surfaceRaised} onPress={() => remove(n)} />
+              </NotificationTile>
+            ))}
+          </View>
         </>
       )}
-
-      <SectionHeader title="How ranking works" />
-      <Reveal>
-        <Card>
-          <View style={{ gap: space[3] }}>
-            <Text variant="callout" tone="secondary">
-              Attune uses the latest message, your tags and your responses to decide how to route it.
-            </Text>
-            {[
-              ['Who it is', 'Tags you choose for a conversation or person help rank messages.'],
-              ['What the newest message says', 'On-device meaning and context checks look for current exams, classes, viva, deadlines and schedule changes in English and Hinglish. Earlier messages can help interpret the latest reply.'],
-              ['Your own responses', 'Opening, replying, dismissing and your Important or Not important taps help rank future messages. Older responses carry less weight.'],
-              ['Your chat rules', 'Set a chat to Always priority or Quiet. Current emergencies and time-sensitive updates can still break through Quiet.'],
-            ].map(([title, body]) => (
-              <View key={title} style={{ flexDirection: 'row', gap: space[3] }}>
-                <View style={{ width: 6, height: 6, borderRadius: 3, marginTop: 8, backgroundColor: a.base }} />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text variant="bodyMedium">{title}</Text>
-                  <Text variant="callout" tone="secondary">{body}</Text>
-                </View>
-              </View>
-            ))}
-            <Text variant="caption" tone="tertiary">
-              Uncertain messages stay in their original app. Held and priority messages appear here when Android allows Attune to route them.
-            </Text>
-          </View>
-        </Card>
-      </Reveal>
 
       <SectionHeader title="Chats and people" />
       <Card>
         {people.length === 0 ? (
-          <EmptyState icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />} title="No chats seen yet" body="Each chat appears here after its first message. Tag it and set a rule; Attune never guesses who is family." />
+          <EmptyState icon={<Info size={control.icon} color={a.text} strokeWidth={control.stroke} />} title="No chats yet" />
         ) : (
           <View style={{ gap: space[4] }}>
             <View
@@ -407,7 +358,7 @@ export default function NotifyScreen() {
         <View style={{ gap: space[3] }}>
           <Text variant="title3">Your data</Text>
           <Text variant="callout" tone="secondary">
-            Delete a single message with its delete button, or everything here. Deleting a message also removes what Attune learned from it.
+            Deleting a message also clears its learning history.
           </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
             <SmallButton label="Reset learning" fg={c.text} bg={c.surfaceRaised} onPress={() => confirmClear('learning')} />
@@ -483,7 +434,7 @@ function MessageCard({
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const top = n.explanation.filter((line) => line.points > 0).sort((x, y) => y.points - x.points).slice(0, 3);
+
 
   const send = async () => {
     const native = getAttuneNative();
@@ -507,39 +458,8 @@ function MessageCard({
   };
 
   return (
-    <Card>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: space[2] }}>
-        <Text variant="title3" style={{ flex: 1 }}>
-          {n.sender}
-        </Text>
-        <Text variant="numeral" tone="tertiary">
-          {ago(n.postedAt)}
-        </Text>
-      </View>
-      <Text variant="caption" tone="tertiary" style={{ marginTop: 2 }}>
-        {appDisplayName(n.app)}
-        {n.conversation ? ` · ${n.conversation}` : ''}
-      </Text>
-      <Text variant="body" tone="secondary" style={{ marginTop: space[3] }}>
-        {n.text}
-      </Text>
-      {top.length > 0 && (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginTop: space[3] }}>
-          {top.map((line) => (
-            <Chip key={line.code} label={line.label} color={a.text} soft={a.soft} />
-          ))}
-        </View>
-      )}
-      <View
-        accessible
-        accessibilityLabel={`Priority score ${Math.round(n.score * 100)} of 100`}
-        style={{ height: control.chart.hourly.emptyHeight, borderRadius: radius.xs, backgroundColor: c.surfacePressed, marginTop: space[4], overflow: 'hidden' }}
-      >
-        <View style={{ width: `${Math.round(n.score * 100)}%`, height: control.chart.hourly.emptyHeight, backgroundColor: a.base }} />
-      </View>
-      <WhyList n={n} />
-
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginTop: space[4] }}>
+    <NotificationTile n={n}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
         <SmallButton label="Open" icon={<ExternalLink size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={onOpen} />
         {n.canReply && (
           <SmallButton label="Reply" icon={<Reply size={14} color={c.text} strokeWidth={2} />} fg={c.text} bg={c.surfaceRaised} onPress={() => setReplying((v) => !v)} />
@@ -553,7 +473,7 @@ function MessageCard({
       </View>
 
       {replying && (
-        <View style={{ flexDirection: 'row', gap: space[2], marginTop: space[3], alignItems: 'flex-end' }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginTop: space[3], alignItems: 'flex-end' }}>
           <TextInput
             value={draft}
             onChangeText={setDraft}
@@ -578,13 +498,14 @@ function MessageCard({
         {note ? (
           <Text variant="callout" color={a.text}>{note}</Text>
         ) : (
-          <View style={{ flexDirection: 'row', gap: space[2] }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
             <SmallButton label="Important" icon={<Check size={14} color={a.text} strokeWidth={2} />} fg={a.text} bg={a.soft} onPress={() => onFeedback(true)} />
             <SmallButton label="Not important" icon={<X size={14} color={c.textSecondary} strokeWidth={2} />} fg={c.textSecondary} bg={c.surfaceRaised} onPress={() => onFeedback(false)} />
           </View>
         )}
       </View>
-    </Card>
+      <WhyList n={n} />
+    </NotificationTile>
   );
 }
 
@@ -592,27 +513,59 @@ function CompactMessage({ n, note, onOpen, onImportant, onDelete }: { n: RankedN
   const { c, feature } = useTheme();
   const a = feature('notify');
   return (
-    <View style={{ gap: space[1] }}>
-      <Text variant="calloutMedium">
-        {n.isGroup && n.conversation ? `${n.sender} · ${n.conversation}` : n.sender}
-        <Text variant="caption" tone="tertiary">{`  ${ago(n.postedAt)}`}</Text>
-      </Text>
-      <Text variant="callout" tone="secondary">
-        {n.text}
-      </Text>
-      <WhyList n={n} />
+    <NotificationTile n={n}>
       {note ? (
         <Text variant="caption" color={a.text}>{note}</Text>
       ) : (
-        <View style={{ flexDirection: 'row', gap: space[2], marginTop: space[1], alignItems: 'center' }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], marginTop: space[1], alignItems: 'center' }}>
           <SmallButton label="Open" fg={c.text} bg={c.surfaceRaised} onPress={onOpen} />
-          <SmallButton label="This one is important" fg={a.text} bg={a.soft} onPress={onImportant} />
+          <SmallButton label="Important" fg={a.text} bg={a.soft} onPress={onImportant} />
           <PressableScale onPress={onDelete} accessibilityLabel="Delete from Attune" hitSlop={8}>
             <Trash size={16} color={c.textTertiary} strokeWidth={1.9} />
           </PressableScale>
         </View>
       )}
-    </View>
+      <WhyList n={n} />
+    </NotificationTile>
+  );
+}
+
+function NotificationTile({ n, subtitle, children }: { n: RankedNotification; subtitle?: string; children?: ReactNode }) {
+  const { c, feature } = useTheme();
+  const accent = feature('notify');
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <Card raised padded={false}>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((value) => !value)}
+        style={{ padding: space[4], gap: space[2], minHeight: control.touchTarget }}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
+          <Bell size={control.iconSmall} color={accent.text} strokeWidth={control.stroke} />
+          <Text variant="caption" tone="secondary" style={{ flex: 1, minWidth: 0 }}>
+            {appDisplayName(n.app)} · {ago(n.postedAt)}
+          </Text>
+          <View style={{ transform: [{ rotate: expanded ? '180deg' : '0deg' }] }}>
+            <ChevronDown size={control.iconSmall} color={c.textSecondary} strokeWidth={control.stroke} />
+          </View>
+        </View>
+        <Text variant="bodyMedium" numberOfLines={expanded ? undefined : 1}>{n.sender}</Text>
+        {n.conversation && n.conversation !== n.sender && (
+          <Text variant="caption" tone="secondary" numberOfLines={expanded ? undefined : 1}>{n.conversation}</Text>
+        )}
+        <Text variant="callout" numberOfLines={expanded ? undefined : 2}>
+          {n.text || subtitle || 'Message preview unavailable'}
+        </Text>
+        {n.text && subtitle && <Text variant="caption" tone="secondary">{subtitle}</Text>}
+      </PressableScale>
+      {expanded && children && (
+        <View style={{ padding: space[4], gap: space[3], backgroundColor: c.surface, borderTopWidth: control.hairline, borderTopColor: c.border }}>
+          {children}
+        </View>
+      )}
+    </Card>
   );
 }
 

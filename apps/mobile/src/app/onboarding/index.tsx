@@ -19,40 +19,17 @@ import { haptic } from '@/lib/haptics';
 
 interface Story {
   feature: FeatureKey;
-  problem: string;
   answer: string;
 }
 
-// One-line problems come straight from the deck personas.
 const stories: Story[] = [
-  {
-    feature: 'notify',
-    problem: 'Varun missed the exam-hall change. It sat in a muted group chat.',
-    answer: 'Attune reads who is asking and what it says, then surfaces the one message that matters.',
-  },
-  {
-    feature: 'keyboard',
-    problem: 'Aryan types in Hinglish. His keyboard keeps fixing words that were never wrong.',
-    answer: 'A keyboard that learns how you really write, on your phone, and never sends your words anywhere.',
-  },
-  {
-    feature: 'focus',
-    problem: "Lakshya's Do Not Disturb silenced his sister's calls, but not a sale alert in the middle of his viva.",
-    answer: 'Focus follows your moment, not the clock: family gets through, the sale alert waits.',
-  },
-  {
-    feature: 'attention',
-    problem: "Vivek's report blamed him for seven hours, including every time he glanced at the clock.",
-    answer: 'Screen time that counts the time you actually looked, and says so honestly.',
-  },
-  {
-    feature: 'volume',
-    problem: "Shivam's phone rang at full volume in a silent library.",
-    answer: 'Your ringer follows the room: audible on the street, quiet where it should be.',
-  },
+  { feature: 'notify', answer: 'Prioritize important messages.' },
+  { feature: 'keyboard', answer: 'Type in English and Hinglish.' },
+  { feature: 'focus', answer: 'Manage Do Not Disturb and exceptions.' },
+  { feature: 'attention', answer: 'View screen time and attention estimates.' },
+  { feature: 'volume', answer: 'Adjust ringtone volume for ambient noise.' },
 ];
 
-const loop = ['Sense', 'Understand', 'Adapt', 'Protect', 'Care'];
 const PAGES = stories.length + 1;
 
 export default function Onboarding() {
@@ -140,9 +117,7 @@ function useParallax(x: SharedValue<number>, index: number, width: number, facto
 }
 
 function IntroPage({ index, width, x, top, active, reduced }: { index: number; width: number; x: SharedValue<number>; top: number; active: boolean; reduced: boolean }) {
-  const { c } = useTheme();
   const big = useParallax(x, index, width, 0.08, reduced);
-  const small = useParallax(x, index, width, 0.04, reduced);
   return (
     <ScrollView style={{ width, flexShrink: 0 }} nestedScrollEnabled showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top + layout.introTop, paddingBottom: layout.introBottom, justifyContent: 'center' }}>
       <View style={{ width: '100%', maxWidth: layout.maxContent + layout.gutter * 2, alignSelf: 'center', paddingHorizontal: layout.gutter }}>
@@ -152,19 +127,8 @@ function IntroPage({ index, width, x, top, active, reduced }: { index: number; w
             <FigureEight visible={active} />
           </View>
           <Text variant={width < layout.compactWidth ? 'heroCompact' : 'hero'} accessibilityRole="header">
-            Same phone, just a bit smarter.
+            Set up Attune
           </Text>
-        </Animated.View>
-        <Animated.View style={[{ marginTop: space[7], gap: space[3] }, small]}>
-          {loop.map((w, i) => (
-            <View key={w} style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
-              <Text variant="numeral" tone="tertiary">
-                {String(i + 1).padStart(2, '0')}
-              </Text>
-              <View style={{ height: control.hairline, width: space[5], backgroundColor: c.borderStrong }} />
-              <Text variant="bodyMedium">{w}</Text>
-            </View>
-          ))}
         </Animated.View>
       </View>
     </ScrollView>
@@ -172,30 +136,17 @@ function IntroPage({ index, width, x, top, active, reduced }: { index: number; w
 }
 
 function StoryPage({ story, index, width, x, top, reduced }: { story: Story; index: number; width: number; x: SharedValue<number>; top: number; reduced: boolean }) {
-  const { c, feature } = useTheme();
   const f = features[story.feature];
-  const accent = feature(story.feature);
   const big = useParallax(x, index, width, 0.08, reduced);
-  const mid = useParallax(x, index, width, 0.04, reduced);
   const small = useParallax(x, index, width, 0.02, reduced);
   return (
     <ScrollView style={{ width, flexShrink: 0 }} nestedScrollEnabled showsVerticalScrollIndicator={false} contentContainerStyle={{ flexGrow: 1, paddingTop: top + layout.introTop, paddingBottom: layout.introBottom, justifyContent: 'center' }}>
       <View style={{ width: '100%', maxWidth: layout.maxContent + layout.gutter * 2, alignSelf: 'center', paddingHorizontal: layout.gutter }}>
         <Animated.View style={[{ flexDirection: 'row', alignItems: 'center', gap: space[3], marginBottom: space[6] }, small]}>
           <FeatureIcon feature={story.feature} size={control.feature.storyIcon} />
-          <View style={{ flex: 1, gap: space[1] }}>
-            <Text variant="overline" color={accent.text} uppercase>
-              {String(f.index).padStart(2, '0')} · {f.persona}
-            </Text>
-            <Text variant="title3">{f.name}</Text>
-          </View>
+          <Text variant="title3" accessibilityRole="header" style={{ flex: 1 }}>{f.name}</Text>
         </Animated.View>
         <Animated.View style={big}>
-          <Text variant="story" accessibilityRole="header">
-            {story.problem}
-          </Text>
-        </Animated.View>
-        <Animated.View style={[{ marginTop: space[6], borderTopWidth: control.hairline, borderTopColor: c.borderStrong, paddingTop: space[6] }, mid]}>
           <Text variant="body" tone="secondary">
             {story.answer}
           </Text>

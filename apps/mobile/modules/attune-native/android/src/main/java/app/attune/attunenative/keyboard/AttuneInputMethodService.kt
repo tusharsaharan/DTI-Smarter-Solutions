@@ -1,14 +1,22 @@
 package app.attune.attunenative.keyboard
 
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.WindowInsets
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
-import android.widget.Button
+import android.view.inputmethod.InputMethodManager
+import android.widget.TextView
 import android.widget.LinearLayout
 
 object KeyboardRuntime {
@@ -31,12 +39,15 @@ class AttuneInputMethodService : InputMethodService() {
   private lateinit var store: EncryptedTokenLearnerStore
   private var learningAllowed = false
   private var currentEditorInfo: EditorInfo? = null
+  private var keyboardLayout: KeyboardLayout? = null
+  private var hidingOnBack = false
   private val pendingToken = StringBuilder()
   private val pendingPhrase = StringBuilder()
   private lateinit var metricsStore: KeyboardMetricsStore
 
   override fun onCreate() {
     super.onCreate()
+    setBackDisposition(BACK_DISPOSITION_DEFAULT)
     store = EncryptedTokenLearnerStore(this)
     metricsStore = KeyboardMetricsStore(this)
     KeyboardRuntime.clearRequested = false
@@ -55,6 +66,11 @@ class AttuneInputMethodService : InputMethodService() {
     KeyboardRuntime.learningAllowed = learningAllowed
   }
 
+  override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+    super.onStartInputView(info, restarting)
+    keyboardLayout?.updateEditor(resetKeys = !restarting)
+  }
+
   override fun onFinishInput() {
     super.onFinishInput()
     learnPendingToken()
@@ -65,7 +81,27 @@ class AttuneInputMethodService : InputMethodService() {
 
   override fun onEvaluateInputViewShown(): Boolean = true
 
-  override fun onCreateInputView(): View = KeyboardLayout(this).also { layout ->
+  override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown) {
+      hidingOnBack = true
+      return true
+    }
+    return super.onKeyDown(keyCode, event)
+  }
+
+  override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+    if (keyCode == KeyEvent.KEYCODE_BACK && hidingOnBack) {
+      hidingOnBack = false
+      if (!event.isCanceled) requestHideSelf(0)
+      return true
+    }
+    return super.onKeyUp(keyCode, event)
+  }
+
+  override fun onCreateInputView(): View = KeyboardLayout(this, openKeyboardPicker = {
+    getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+  }).also { layout ->
+    keyboardLayout = layout
     layout.bind(
       { currentInputConnectionSafely() },
       { beforeCursor, prefix -> learner.contextualSuggestions(beforeCursor, prefix, 3) },
@@ -85,7 +121,7 @@ class AttuneInputMethodService : InputMethodService() {
         } else {
           pendingToken.append(text)
           pendingPhrase.append(text)
-              metricsStore.recordKeyCommit(text)
+          metricsStore.recordKeyCommit(text)
         }
       }
     }
@@ -156,7 +192,10 @@ object InputConnectionSafety {
   }
 }
 
-private class KeyboardLayout(context: android.content.Context) : LinearLayout(context) {
+private class KeyboardLayout(
+  context: android.content.Context,
+  private val openKeyboardPicker: () -> Unit
+) : LinearLayout(context) {
   private var inputConnectionProvider: (() -> InputConnection?)? = null
   private var suggestionProvider: ((String, String) -> List<LearnedToken>)? = null
   private var onTextCommitted: ((String) -> Unit)? = null
@@ -165,12 +204,27 @@ private class KeyboardLayout(context: android.content.Context) : LinearLayout(co
   private lateinit var suggestionRow: LinearLayout
   private var upperCase = false
   private var symbols = false
-  private var shiftOnce = false
+  private var shiftOnce: Boolean? = null
+  private val letterKeys = mutableListOf<Pair<TextView, Char>>()
+  private var shiftKey: TextView? = null
+  private val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+  private val palette = if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) {
+    KeyboardPalette(0xFF202124, 0xFF3C4043, 0xFF484C50, 0xFF9FCBB7, 0xFFF1F3F4, 0xFF142B23, 0x32FFFFFF)
+  } else {
+    KeyboardPalette(0xFFE3E8E6, 0xFFFFFFFF, 0xFFCFDAD5, 0xFF28614F, 0xFF182622, 0xFFFFFFFF, 0x24000000)
+  }
 
   init {
     orientation = VERTICAL
-    setBackgroundColor(Color.rgb(20, 20, 22))
-    setPadding(dp(8), dp(8), dp(8), dp(8))
+    setBackgroundColor(palette.panel.toInt())
+    setPadding(dp(3), dp(3), dp(3), dp(12))
+    setOnApplyWindowInsetsListener { _, insets ->
+      val navigationBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+      } else 0
+      setPadding(dp(3), dp(3), dp(3), maxOf(dp(12), navigationBottom))
+      insets
+    }
   }
 
   fun bind(
@@ -185,100 +239,121 @@ private class KeyboardLayout(context: android.content.Context) : LinearLayout(co
     this.editorInfoProvider = editorInfoProvider
     this.onSuggestionsViewed = onSuggestionsViewed
     this.onTextCommitted = onTextCommitted
-    removeAllViews()
-    suggestionRow = LinearLayout(context).apply {
-      orientation = HORIZONTAL
-      gravity = Gravity.CENTER
-      layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
+    suggestionRow = row(if (landscape) 34 else 46)
+    updateEditor(resetKeys = true)
+  }
+
+  fun updateEditor(resetKeys: Boolean) {
+    if (resetKeys) {
+      upperCase = false
+      shiftOnce = null
+      symbols = false
     }
-    addView(suggestionRow)
+    rebuildKeyboard()
     refreshSuggestions()
-    val rows = if (symbols) {
-      listOf("1234567890", "@#\$%&*()_", "-/\\\\:;,.?!")
-    } else {
-      listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-    }
-    rows.forEachIndexed { rowIndex, row ->
-      val rowLayout = LinearLayout(context).apply {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER
-        layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
-      }
-      row.forEachIndexed { index, letter ->
-        val label = if (!symbols && shouldAutoCapitalize()) {
-          letter.toString().uppercase()
-        } else {
-          letter.toString()
-        }
-        rowLayout.addView(key(label, 1f) {
-            val committed = if (!symbols && (upperCase || shiftOnce || shouldAutoCapitalize())) {
-              label.uppercase()
-            } else {
-              letter.toString()
-            }
-            if (InputConnectionSafety.commitText(inputConnectionProvider?.invoke(), committed)) {
-              onTextCommitted?.invoke(committed)
-              if (shiftOnce) {
-                shiftOnce = false
-                upperCase = false
-              }
-              refreshSuggestions()
-              rebuildKeyboard()
-          }
-        })
-      }
-      if (!symbols && rowIndex == 2) {
-        rowLayout.addView(key("BS", 1.2f, { deleteBeforeCursor(20) }) { deleteBeforeCursor() })
-      }
-      addView(rowLayout)
-    }
-    val controls = LinearLayout(context).apply {
-      orientation = HORIZONTAL
-      gravity = Gravity.CENTER
-      layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58))
-    }
-    controls.addView(key(if (symbols) "ABC" else "123", 1.4f) {
-      symbols = !symbols
-      rebuildKeyboard()
-    })
-    controls.addView(key("SHIFT", 1.4f) {
-      if (shiftOnce) {
-        upperCase = !upperCase
-        shiftOnce = false
-      } else if (upperCase) {
-        upperCase = false
-        shiftOnce = false
-      } else {
-        upperCase = false
-        shiftOnce = true
-      }
-      rebuildKeyboard()
-    })
-    controls.addView(key("LEFT", 1.2f) { moveCursor(-1) })
-    controls.addView(key("RIGHT", 1.2f) { moveCursor(1) })
-    controls.addView(key("SPACE", 3.2f) {
-      if (InputConnectionSafety.commitText(inputConnectionProvider?.invoke(), " ")) {
-        onTextCommitted?.invoke(" ")
-        refreshSuggestions()
-      }
-    })
-    controls.addView(key(editorActionLabel(), 1.8f) { performEditorAction() })
-    addView(controls)
+  }
+
+  private fun row(height: Int) = LinearLayout(context).apply {
+    orientation = HORIZONTAL
+    gravity = Gravity.CENTER
+    layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height))
   }
 
   private fun rebuildKeyboard() {
-    val provider = inputConnectionProvider
-    val suggestions = suggestionProvider
-    val editorProvider = editorInfoProvider
-    val viewed = onSuggestionsViewed
-    val committed = onTextCommitted
-    if (provider != null && suggestions != null && editorProvider != null && viewed != null && committed != null) {
-      bind(provider, suggestions, editorProvider, viewed, committed)
+    removeAllViews()
+    letterKeys.clear()
+    shiftKey = null
+    addView(suggestionRow)
+
+    val keyHeight = if (landscape) 40 else 52
+    val rows = if (symbols) listOf("1234567890", "@#\$%&*()_", "-/\\:;?!")
+      else listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+    rows.forEachIndexed { index, letters ->
+      val line = row(keyHeight)
+      if (index == 1 && !symbols) {
+        // Half a key of space on either side centers the nine-key row.
+        line.setPadding(resources.displayMetrics.widthPixels / 20, 0, resources.displayMetrics.widthPixels / 20, 0)
+      }
+      if (index == 2) {
+        if (symbols) {
+          line.addView(key("\u2190", 1.4f, "Move cursor left", KeyRole.CONTROL) { moveCursor(-1) })
+        } else {
+          shiftKey = key("\u21e7", 1.4f, "Shift", KeyRole.CONTROL) {
+            when {
+              upperCase -> upperCase = false
+              shiftOnce == true -> {
+                upperCase = true
+                shiftOnce = null
+              }
+              else -> shiftOnce = !hasCaps()
+            }
+            refreshKeyLabels()
+          }.also(line::addView)
+        }
+      }
+      letters.forEach { letter ->
+        val button = key(letter.toString(), 1f) {
+          val value = if (!symbols && hasCaps()) letter.uppercase() else letter.toString()
+          commit(value)
+        }
+        if (!symbols) letterKeys.add(button to letter)
+        line.addView(button)
+      }
+      if (index == 2) {
+        line.addView(key("\u232b", 1.4f, "Backspace", KeyRole.CONTROL, onLongPress = { deleteBeforeCursor(20) }) {
+          deleteBeforeCursor()
+        })
+      }
+      addView(line)
+    }
+
+    val controls = row(keyHeight)
+    controls.addView(key(if (symbols) "ABC" else "?123", 1.5f,
+      if (symbols) "Letters" else "Numbers and symbols", KeyRole.CONTROL) {
+      symbols = !symbols
+      rebuildKeyboard()
+    })
+    controls.addView(key(",", 1f, "Comma") { commit(",") })
+    controls.addView(key("English / Hinglish", 4.8f, "Space. Long press to switch keyboard", KeyRole.SPACE,
+      onLongPress = openKeyboardPicker) {
+      commit(" ")
+    })
+    controls.addView(key(".", 1f, "Period") { commit(".") })
+    if (symbols) {
+      controls.addView(key("\u2192", 1f, "Move cursor right", KeyRole.CONTROL) { moveCursor(1) })
+    }
+    val action = editorActionLabel()
+    controls.addView(key(if (action == "Enter") "\u21b5" else action, 1.7f, action, KeyRole.ACTION) {
+      performEditorAction()
+      refreshKeyLabels()
+    })
+    addView(controls)
+    refreshKeyLabels()
+  }
+
+  private fun commit(value: String) {
+    if (InputConnectionSafety.commitText(inputConnectionProvider?.invoke(), value)) {
+      if (value.length == 1 && value[0].isLetter()) shiftOnce = null
+      onTextCommitted?.invoke(value)
+      refreshSuggestions()
+      refreshKeyLabels()
     }
   }
 
+  private fun refreshKeyLabels() {
+    if (symbols) return
+    val caps = hasCaps()
+    letterKeys.forEach { (key, letter) -> key.text = if (caps) letter.uppercase() else letter.toString() }
+    shiftKey?.apply {
+      background = keyBackground(if (caps) KeyRole.ACTION else KeyRole.CONTROL)
+      setTextColor((if (caps) palette.onAction else palette.text).toInt())
+      contentDescription = if (upperCase) "Caps lock on" else "Shift"
+    }
+  }
+
+  private fun hasCaps(): Boolean = upperCase || (shiftOnce ?: shouldAutoCapitalize())
+
   private fun shouldAutoCapitalize(): Boolean {
-    if (upperCase) return true
     val info = editorInfoProvider?.invoke()
     val inputText = info?.inputType?.and(android.text.InputType.TYPE_MASK_CLASS) ==
       android.text.InputType.TYPE_CLASS_TEXT
@@ -304,10 +379,12 @@ private class KeyboardLayout(context: android.content.Context) : LinearLayout(co
     val selected = runCatching { connection?.getSelectedText(0)?.toString().orEmpty() }.getOrDefault("")
     if (selected.isNotEmpty()) {
       InputConnectionSafety.commitText(connection, "", 1)
-    } else {
-      InputConnectionSafety.deleteSurroundingText(connection, count, 0)
+    } else if (connection != null) {
+      val deleted = runCatching { connection.deleteSurroundingTextInCodePoints(count, 0) }.getOrDefault(false)
+      if (!deleted) InputConnectionSafety.deleteSurroundingText(connection, count, 0)
     }
     refreshSuggestions()
+    refreshKeyLabels()
   }
 
   private fun moveCursor(direction: Int) {
@@ -318,23 +395,23 @@ private class KeyboardLayout(context: android.content.Context) : LinearLayout(co
     val newPosition = (beforeLength + direction).coerceIn(0, beforeLength + after.length)
     runCatching { connection.setSelection(newPosition, newPosition) }
     refreshSuggestions()
+    refreshKeyLabels()
   }
 
   private fun editorActionLabel(): String {
-    return when (editorInfoProvider?.invoke()?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)) {
-      EditorInfo.IME_ACTION_NEXT -> "NEXT"
-      EditorInfo.IME_ACTION_DONE -> "DONE"
-      EditorInfo.IME_ACTION_SEARCH -> "SEARCH"
-      EditorInfo.IME_ACTION_SEND -> "SEND"
-      EditorInfo.IME_ACTION_GO -> "GO"
-      else -> "ENTER"
+    return when (editorAction()) {
+      EditorInfo.IME_ACTION_NEXT -> "Next"
+      EditorInfo.IME_ACTION_DONE -> "Done"
+      EditorInfo.IME_ACTION_SEARCH -> "Search"
+      EditorInfo.IME_ACTION_SEND -> "Send"
+      EditorInfo.IME_ACTION_GO -> "Go"
+      else -> "Enter"
     }
   }
 
   private fun performEditorAction() {
     val connection = inputConnectionProvider?.invoke() ?: return
-    val action = editorInfoProvider?.invoke()?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-      ?: EditorInfo.IME_ACTION_UNSPECIFIED
+    val action = editorAction()
     if (action == EditorInfo.IME_ACTION_UNSPECIFIED || action == EditorInfo.IME_ACTION_NONE) {
       runCatching { connection.commitText("\n", 1) }
     } else {
@@ -342,16 +419,23 @@ private class KeyboardLayout(context: android.content.Context) : LinearLayout(co
     }
   }
 
+  private fun editorAction(): Int {
+    val options = editorInfoProvider?.invoke()?.imeOptions ?: return EditorInfo.IME_ACTION_UNSPECIFIED
+    return if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) EditorInfo.IME_ACTION_NONE
+      else options and EditorInfo.IME_MASK_ACTION
+  }
+
   private fun refreshSuggestions() {
     if (!::suggestionRow.isInitialized) return
     suggestionRow.removeAllViews()
+    if (!SecureEditorPolicy.allowsLearning(editorInfoProvider?.invoke())) return
     val connection = inputConnectionProvider?.invoke()
     val beforeCursor = runCatching { connection?.getTextBeforeCursor(64, 0)?.toString().orEmpty() }.getOrDefault("")
     val prefix = beforeCursor.takeLastWhile { it.isLetterOrDigit() || it == '\'' }
     val suggestions = suggestionProvider?.invoke(beforeCursor, prefix).orEmpty()
     if (suggestions.isNotEmpty()) onSuggestionsViewed?.invoke(suggestions.size)
     suggestions.forEach { suggestion ->
-      suggestionRow.addView(key(suggestion.token, 1f) {
+      suggestionRow.addView(key(suggestion.token, 1f, role = KeyRole.SUGGESTION) {
         val current = inputConnectionProvider?.invoke()
         val currentBeforeCursor = runCatching { current?.getTextBeforeCursor(64, 0)?.toString().orEmpty() }.getOrDefault("")
         val currentPrefix = currentBeforeCursor.takeLastWhile { it.isLetterOrDigit() || it == '\'' }
@@ -359,31 +443,73 @@ private class KeyboardLayout(context: android.content.Context) : LinearLayout(co
         if (InputConnectionSafety.commitText(current, "${suggestion.token} ")) {
           onTextCommitted?.invoke("${suggestion.token} ")
           refreshSuggestions()
+          refreshKeyLabels()
         }
       })
     }
   }
 
+  private enum class KeyRole { LETTER, CONTROL, SPACE, ACTION, SUGGESTION }
+
   private fun key(
     label: String,
     weight: Float,
+    description: String? = null,
+    role: KeyRole = KeyRole.LETTER,
     onLongPress: (() -> Unit)? = null,
     action: () -> Unit
-  ): Button = Button(context).apply {
+  ): TextView = android.widget.Button(context).apply {
     text = label
-    setTextColor(Color.WHITE)
-    backgroundTintList = ColorStateList.valueOf(Color.rgb(48, 48, 52))
+    contentDescription = description
+    isAllCaps = false
+    minWidth = 0
+    minimumWidth = 0
+    minimumHeight = 0
+    gravity = Gravity.CENTER
+    maxLines = 1
+    ellipsize = TextUtils.TruncateAt.END
+    letterSpacing = 0f
+    textSize = when (role) {
+      KeyRole.LETTER -> 20f
+      KeyRole.SUGGESTION -> 16f
+      KeyRole.SPACE -> 12f
+      else -> if (label.length == 1) 20f else 13f
+    }
+    setPadding(0, 0, 0, 0)
+    setTextColor((if (role == KeyRole.ACTION) palette.onAction else palette.text).toInt())
+    backgroundTintList = null
+    background = keyBackground(role)
+    stateListAnimator = null
     setOnClickListener { action() }
-    if (onLongPress != null) {
-      setOnLongClickListener {
-        onLongPress.invoke()
-        true
-      }
-    }
+    if (onLongPress != null) setOnLongClickListener { onLongPress(); true }
     layoutParams = LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight).apply {
-      setMargins(dp(2), dp(2), dp(2), dp(2))
+      setMargins(dp(2), dp(3), dp(2), dp(3))
     }
+  }
+
+  private fun keyBackground(role: KeyRole): RippleDrawable {
+    val fill = when (role) {
+      KeyRole.LETTER, KeyRole.SPACE -> palette.key.toInt()
+      KeyRole.CONTROL -> palette.control.toInt()
+      KeyRole.ACTION -> palette.action.toInt()
+      KeyRole.SUGGESTION -> Color.TRANSPARENT
+    }
+    fun shape(color: Int) = GradientDrawable().apply {
+      cornerRadius = dp(if (role == KeyRole.ACTION) 16 else 7).toFloat()
+      setColor(color)
+    }
+    return RippleDrawable(ColorStateList.valueOf(palette.pressed.toInt()), shape(fill), shape(Color.WHITE))
   }
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
+
+private data class KeyboardPalette(
+  val panel: Long,
+  val key: Long,
+  val control: Long,
+  val action: Long,
+  val text: Long,
+  val onAction: Long,
+  val pressed: Long
+)

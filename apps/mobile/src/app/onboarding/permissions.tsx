@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,6 +10,7 @@ import { haptic } from '@/lib/haptics';
 import { completeOnboarding } from '@/state/persist';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
 import { useMotionPreference } from '@/ui/useMotionPreference';
+import { useScreenBack } from '@/ui/useScreenBack';
 
 const FEATURE_NAMES = { notify: 'Inbox', keyboard: 'Keyboard', focus: 'Focus', attention: 'Screen time', volume: 'Volume' } as const;
 
@@ -18,6 +19,11 @@ export default function Permissions() {
   const reduced = useMotionPreference();
   const insets = useSafeAreaInsets();
   const [i, setI] = useState(0);
+  const goBack = useScreenBack('/onboarding', useCallback(() => {
+    if (i === 0) return false;
+    setI((step) => Math.max(0, step - 1));
+    return true;
+  }, [i]));
   const total = permissionList.length;
   const p = permissionList[Math.min(i, total - 1)];
   const done = i >= total;
@@ -25,7 +31,7 @@ export default function Permissions() {
   const finish = () => {
     haptic.success();
     completeOnboarding();
-    router.replace('/');
+    router.dismissTo('/');
   };
   const next = () => setI((n) => n + 1);
 
@@ -34,7 +40,7 @@ export default function Permissions() {
       <View style={{ width: '100%', maxWidth: layout.maxContent + layout.gutter * 2, alignSelf: 'center', paddingHorizontal: layout.gutter, flexDirection: 'row', alignItems: 'center', gap: space[4] }}>
         <PressableScale
           accessibilityLabel="Back"
-          onPress={() => (i > 0 ? setI(i - 1) : router.back())}
+          onPress={goBack}
           style={{ width: control.touchTarget, height: control.touchTarget, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: c.surface }}
         >
           <ChevronLeft size={control.iconLarge} color={c.text} strokeWidth={control.stroke} />

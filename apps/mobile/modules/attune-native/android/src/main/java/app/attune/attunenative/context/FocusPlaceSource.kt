@@ -144,6 +144,11 @@ object FocusPlaceSource {
     }.getOrElse { SignalEvidence.readFailed(source, "focus_place_read_failed") }
   }
 
+  internal fun currentEvidence(context: Context, anchor: FocusPlaceAnchor?, nowMs: Long): SignalEvidence {
+    val manager = context.getSystemService(LocationManager::class.java)
+    return evidence(context, anchor, locationGranted(context), manager?.let(::locationEnabled) == true, nowMs)
+  }
+
   private fun locationGranted(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
       context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED

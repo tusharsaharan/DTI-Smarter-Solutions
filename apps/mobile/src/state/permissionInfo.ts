@@ -100,7 +100,7 @@ export const permissionList: PermissionInfo[] = [
  * Volume on. After a permanent denial Android stops showing the dialog, so we open Attune's
  * settings instead of silently failing or asking again on every toggle.
  */
-export async function requestMicrophone(): Promise<'granted' | 'denied' | 'settings'> {
+export async function requestMicrophone(openSettingsOnDenial = true): Promise<'granted' | 'denied' | 'settings'> {
   const native = getAttuneNative();
   const openSettings = async () => {
     try {
@@ -113,12 +113,12 @@ export async function requestMicrophone(): Promise<'granted' | 'denied' | 'setti
     const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
     if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
     if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
-      await openSettings();
+      if (openSettingsOnDenial) await openSettings();
       return 'settings';
     }
     return 'denied';
   } catch {
-    await openSettings();
+    if (openSettingsOnDenial) await openSettings();
     return 'settings';
   }
 }

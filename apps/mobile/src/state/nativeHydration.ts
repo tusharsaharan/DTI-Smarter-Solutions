@@ -138,6 +138,9 @@ export function deriveFeatureStatuses(
   const focus = mapFocusStatus(snapshot.focus);
   const keyboardReady = permissions.keyboardEnabled === 'granted';
   const ambientRunning = asBoolean(ambient.running) === true;
+  const ambientContext = asMap(snapshot.ambientProfiles);
+  const contextMode = ambientContext.contextModeActive === true;
+  const contextResult = asString(ambientContext.contextLastResult) ?? '';
   const contextStatus = asMap(snapshot.context);
   const contextAvailable = snapshot.calendarBusy === true || asString(snapshot.foregroundPackage) !== undefined || contextStatus.foregroundAppAvailable === true;
 
@@ -195,15 +198,20 @@ export function deriveFeatureStatuses(
     volume: {
       key: 'volume',
       enabled: enabled.volume,
-      // There is no place/activity estimate wired up yet, so a denied microphone is honestly off,
-      // never a reduced mode that pretends to sense something.
-      mode: nativeMode(enabled.volume, micReady && ambientRunning, false),
-      headline: !micReady
+      mode: nativeMode(enabled.volume, micReady && ambientRunning, contextMode),
+      headline: !enabled.volume ? 'Ambient Volume is off'
+        : contextMode && !(micReady && ambientRunning)
+          ? contextResult.includes('volume_warning_unavailable') ? 'Context Mode · warning unavailable'
+            : contextResult.includes('context_volume_reduced') ? 'Context Mode · ringer lowered'
+              : contextResult.includes('volume_reduction_stopped') ? 'Context Mode · reduction cancelled'
+                : 'Context Mode · live noise measurement off'
+        : !micReady
         ? 'Microphone access is required for live sensing'
         : ambientRunning
           ? 'Measuring room loudness on-device'
           : 'Microphone ready · sensing is off',
-      missing: micReady ? [] : ['microphone'],
+      missing: contextMode ? permissions.postNotifications === 'denied' ? ['postNotifications'] : []
+        : micReady ? [] : ['microphone'],
     },
   };
 }

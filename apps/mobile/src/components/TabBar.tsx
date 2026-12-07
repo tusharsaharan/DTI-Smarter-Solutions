@@ -3,12 +3,11 @@ import { View, useWindowDimensions, type LayoutChangeEvent } from 'react-native'
 import type { BottomTabBarProps } from 'expo-router/tabs';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CalendarDays, CircleDot, UserRound, type LucideIcon } from 'lucide-react-native';
+import { ChartNoAxesColumn, House, Settings, UserRound, type LucideIcon } from 'lucide-react-native';
 import { control, layout, motion, radius, space, useTheme } from '@/theme';
 import { PressableScale, Text } from '@/ui';
 
-const icons: Record<string, LucideIcon> = { index: CircleDot, week: CalendarDays, you: UserRound };
-const shortLabels: Record<string, string> = { index: 'Today', week: 'Week', you: 'You' };
+const icons: Record<string, LucideIcon> = { index: House, week: ChartNoAxesColumn, you: Settings, profile: UserRound };
 
 /** Floating pill tab bar with a spring-sliding active indicator. */
 export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
@@ -34,7 +33,7 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
         onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width - control.tab.inset * 2 - control.hairline * 2)}
         style={{
           flexDirection: 'row',
-          width: Math.min(control.tab.width, width - layout.gutter * 2),
+          width: Math.min(layout.maxContent, width - layout.gutter * 2),
           minHeight: layout.tabBarHeight,
           padding: control.tab.inset,
           borderRadius: radius.pill,
@@ -54,7 +53,7 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
         )}
         {state.routes.map((route, i) => {
           const focused = state.index === i;
-          const Icon = icons[route.name] ?? CircleDot;
+          const Icon = icons[route.name] ?? House;
           const label = descriptors[route.key].options.title ?? route.name;
           return (
             <PressableScale
@@ -66,14 +65,12 @@ export function TabBar({ state, descriptors, emitter, navigateToTab }: BottomTab
                 const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
                 if (!focused && !event.defaultPrevented) navigateToTab(route.key);
               }}
-              style={{ flex: 1, minWidth: 0, minHeight: control.tab.itemHeight, paddingVertical: space[3], paddingHorizontal: space[1], flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space[1] }}
+              style={{ flex: 1, minWidth: 0, minHeight: control.tab.itemHeight, paddingVertical: space[2], paddingHorizontal: space[1], alignItems: 'center', justifyContent: 'center', gap: space[1] }}
             >
               <Icon size={control.tab.icon} color={focused ? c.onAccent : c.textSecondary} strokeWidth={control.stroke} />
-              {focused && (
-                <Text variant="calloutMedium" color={c.onAccent} numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {shortLabels[route.name] ?? label}
-                </Text>
-              )}
+              <Text variant="caption" color={focused ? c.onAccent : c.textSecondary} numberOfLines={1} style={{ maxWidth: '100%' }}>
+                {label}
+              </Text>
             </PressableScale>
           );
         })}

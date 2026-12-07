@@ -19,6 +19,8 @@ import { useHydrate } from '@/state/useHydrate';
 SplashScreen.preventAutoHideAsync().catch(() => {});
 SystemUI.setBackgroundColorAsync(colors.light.bg).catch(() => {});
 
+export const unstable_settings = { anchor: '(tabs)' };
+
 export default function RootLayout() {
   const [loaded] = useFonts({
     Inter_400Regular,
