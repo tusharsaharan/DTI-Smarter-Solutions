@@ -115,6 +115,20 @@ class NotificationLogcatAndApiMatrixTest {
     }
     assertTrue("Unexpected console logging in JS notification layer: $unexpectedJsLogs", unexpectedJsLogs.isEmpty())
 
+    // 1b. Static no-network / no-upload gate across native notification package + notification JS files.
+    val networkPattern = Regex(
+      """\b(java\.net\.|javax\.net\.|HttpURLConnection|okhttp3?|retrofit2|io\.ktor|Socket\(|fetch\(|XMLHttpRequest|WebSocket|axios)\b"""
+    )
+    val unexpectedNetworkCalls = (
+      kotlinNotifDir.listFiles { f -> f.extension == "kt" }!!.map { "notification/${it.name}" to it } +
+        jsFiles.map { it to File(root, it) }
+      ).flatMap { (label, file) ->
+      file.readLines().mapIndexedNotNull { idx, line ->
+        if (networkPattern.containsMatchIn(line)) "$label:${idx + 1}: $line" else null
+      }
+    }
+    assertTrue("Unexpected network/upload references in notification stack: $unexpectedNetworkCalls", unexpectedNetworkCalls.isEmpty())
+
     // 2. Runtime ShadowLog verification during NotificationEngine execution with sensitive payloads.
     ShadowLog.clear()
     val app = ApplicationProvider.getApplicationContext<Application>()
@@ -160,6 +174,93 @@ class NotificationLogcatAndApiMatrixTest {
       assertFalse("Logcat leaked conversation title", logs.contains(secretChat))
     } finally {
       NotificationAdaptationSettings.setEnabled(app, false)
+      storageDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  @Config(sdk = [24, 26, 31, 35])
+  fun engineRepostDigestAndClearAllWorkAcrossSdk24To35IncludingPreChannelAndReplyMutability() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val context: Context = app
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val storageDir = File.createTempFile("attune-engine-sdk", "").apply { delete(); mkdirs() }
+    val historyFile = File(storageDir, "attune_history.json")
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+      }
+      val component = android.content.ComponentName(context, AttuneNotificationListenerService::class.java).flattenToString()
+      android.provider.Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", component)
+      NotificationAdaptationSettings.setEnabled(context, true)
+      AttuneNotificationChannels.ensure(context)
+      assertTrue(AttuneNotificationChannels.isEnabled(context, AttuneNotificationChannels.PRIORITY))
+      assertTrue(AttuneNotificationChannels.isEnabled(context, AttuneNotificationChannels.DIGEST))
+
+      val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+      val engine = NotificationEngine(
+        context = context,
+        cipher = AesGcmPayloadCipher { key },
+        storageDir = storageDir,
+        historyFile = historyFile,
+        nowMs = { 1_700_000_000_000L },
+        contextSignalProvider = { NotificationContextSignal() }
+      )
+
+      val contentIntent = android.app.PendingIntent.getActivity(
+        context, 10, android.content.Intent(android.content.Intent.ACTION_MAIN).setPackage(context.packageName),
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+      )
+      val replyPending = android.app.PendingIntent.getBroadcast(
+        context, 11, android.content.Intent("test.REPLY").setPackage(context.packageName),
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) android.app.PendingIntent.FLAG_MUTABLE else 0
+      )
+      val replyAction = Notification.Action.Builder(
+        android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_send),
+        "Reply",
+        replyPending
+      ).addRemoteInput(android.app.RemoteInput.Builder("k").build()).build()
+
+      @Suppress("DEPRECATION")
+      val prioBuilder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        Notification.Builder(context, AttuneNotificationChannels.PRIORITY)
+      } else {
+        Notification.Builder(context)
+      }
+      @Suppress("DEPRECATION")
+      val prioNotif = prioBuilder
+        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setContentTitle("CSE-A")
+        .setContentText("Exam hall changed to B-204 tomorrow")
+        .setContentIntent(contentIntent)
+        .addAction(replyAction)
+        .build()
+      @Suppress("DEPRECATION")
+      val prioSbn = StatusBarNotification(
+        "com.whatsapp", "com.whatsapp", 1, "sdk-prio",
+        Process.myUid(), Process.myPid(), 0, prioNotif, Process.myUserHandle(), 1_700_000_000_000L
+      )
+      engine.onPosted(prioSbn, SourceController { true })
+      val reposted = manager.activeNotifications.firstOrNull {
+        it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + stableNotificationId(prioSbn.key)
+      }
+      assertTrue("Priority notification must be posted cleanly on SDK ${Build.VERSION.SDK_INT}", reposted != null)
+      assertTrue(
+        "Reply action must be attached on SDK ${Build.VERSION.SDK_INT}",
+        reposted!!.notification.actions?.any { it.title == "Reply" } == true
+      )
+
+      assertTrue("clearAll must clean inbox, people, history, and own notifications", engine.clearAll())
+      assertTrue(engine.inboxList(50).isEmpty())
+      assertTrue(engine.peopleList().isEmpty())
+      assertTrue(manager.activeNotifications.isEmpty())
+      assertFalse(File(storageDir, "attune_notification_people.bin").exists())
+      assertFalse(File(storageDir, "attune_notification_inbox.bin").exists())
+      assertTrue(org.json.JSONObject(historyFile.readText()).getJSONArray("notifications").length() == 0)
+    } finally {
+      android.provider.Settings.Secure.putString(context.contentResolver, "enabled_notification_listeners", "")
+      NotificationAdaptationSettings.setEnabled(context, false)
       storageDir.deleteRecursively()
     }
   }

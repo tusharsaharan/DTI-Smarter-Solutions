@@ -22,6 +22,8 @@ class AndroidNotificationSemanticModelInstrumentedTest {
       assertEquals("ready", NotificationSemanticRuntime.state)
       assertNull(NotificationSemanticRuntime.error)
 
+      var maxDelta = 0f
+
       // Verify full tokenizer + int8/QDQ ONNX encoder + intent head numeric parity against desktop CPU reference.
       fun assertNumericParity(
         label: String,
@@ -36,6 +38,7 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         assertEquals("Intent mismatch for $label", expectedIntent, actual.intent)
         val simDiff = abs(actual.similarity - desktopSimilarity)
         val marginDiff = abs(actual.margin - desktopMargin)
+        maxDelta = maxOf(maxDelta, simDiff, marginDiff)
         assertTrue(
           "$label similarity drift on-device: expected=$desktopSimilarity actual=${actual.similarity} (diff=$simDiff > $tolerance)",
           simDiff <= tolerance
@@ -77,17 +80,21 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         val actual = diag!!
         assertEquals("Accepted gate mismatch for $label ($actual)", expectedAccepted, actual.accepted)
         assertEquals("Intent mismatch for $label", expectedIntent, actual.intent)
+        val confDiff = abs(actual.confidence - desktopConfidence)
+        val marginDiff = abs(actual.margin - desktopMargin)
+        val supportDiff = abs(actual.maxSupportSimilarity - desktopSupport)
+        maxDelta = maxOf(maxDelta, confDiff, marginDiff, supportDiff)
         assertTrue(
           "$label confidence drift: exp=$desktopConfidence act=${actual.confidence}",
-          abs(actual.confidence - desktopConfidence) <= tolerance
+          confDiff <= tolerance
         )
         assertTrue(
           "$label margin drift: exp=$desktopMargin act=${actual.margin}",
-          abs(actual.margin - desktopMargin) <= tolerance
+          marginDiff <= tolerance
         )
         assertTrue(
           "$label support drift: exp=$desktopSupport act=${actual.maxSupportSimilarity}",
-          abs(actual.maxSupportSimilarity - desktopSupport) <= tolerance
+          supportDiff <= tolerance
         )
       }
 
@@ -127,6 +134,7 @@ class AndroidNotificationSemanticModelInstrumentedTest {
         desktopMargin = 0.36719966f,
         desktopSupport = 0.35896823f
       )
+      android.util.Log.i("AttuneParity", "ONNX_DEVICE_MAX_DELTA=$maxDelta")
     } finally {
       model.close()
     }
