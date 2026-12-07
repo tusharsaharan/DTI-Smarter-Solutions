@@ -33,7 +33,7 @@ object CollegeNotificationContext {
   // These full-body grammars deliberately exclude 'No class rep has announced ...', broad
   // negation, follow-up clauses and double negatives. Only these may cross a negation-scope guard.
   private val noEnglishEvent = Regex("^(?:(?:today|tonight|tomorrow)\\s*[:,]?\\s+)?(?:there\\s+(?:is|will\\s+be)\\s+)?no\\s+(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class(?:es)?|lectures?|labs?|vivas?|exams?|practicals?)(?:\\s+(?:today|tonight|tomorrow))?(?:\\s+at\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?)?[.!]*$")
-  private val noHindiEvent = Regex("^(?:aaj|kal)\\s+(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class|lecture|lab|viva|exam|practical)\\s+(?:nahi|nahin|nhi)\\s+(?:hai|hogi|hoga|honge)[.!]*$")
+  private val noHindiEvent = Regex("^(?:aaj|kal)\\s+(?:k[iae]\\s+)?(?:(?:maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,2}(?:class|lecture|lab|viva|exam|practical)\\s+(?:nahi|nahin|nhi)\\s+(?:hai|hogi|hoga|honge)[.!]*$")
   private val guarded = setOf(
     "missing_message_content", "message_exceeds_analysis_window", "forwarded_context_unverified",
     "quoted_context_unverified", "thread_context_needed", "ambiguous_reference",

@@ -36,11 +36,21 @@ fun interface SourceController {
  * notifications and from the app. All work runs on ONE background thread so bursts, removals,
  * reconnect reconciliation and UI actions are applied strictly in order.
  */
-class NotificationEngine private constructor(private val context: Context) {
-  private val history = NativeHistoryStore(context.filesDir.resolve("attune_history.json"))
-  private val cipher = NotificationKeystore.cipher()
-  private val inbox = NotificationInboxStore(EncryptedJsonFile(File(context.noBackupFilesDir, INBOX_FILE), cipher))
-  private val people = PersonalizationStore(EncryptedJsonFile(File(context.noBackupFilesDir, PEOPLE_FILE), cipher))
+class NotificationEngine internal constructor(
+  private val context: Context,
+  private val cipher: PayloadCipher = NotificationKeystore.cipher(),
+  storageDir: File = context.noBackupFilesDir,
+  historyFile: File = context.filesDir.resolve("attune_history.json"),
+  private val nowMs: () -> Long = { System.currentTimeMillis() },
+  private val contextSignalProvider: () -> NotificationContextSignal = {
+    val snapshot = AndroidContextSnapshotProvider(context).snapshot()
+    val decision = InterruptibilityClassifier().classify(snapshot)
+    NotificationContextSignal(decision.score, snapshot.calendarBusy, decision.reasonCodes)
+  }
+) {
+  private val history = NativeHistoryStore(historyFile, nowMs = nowMs)
+  private val inbox = NotificationInboxStore(EncryptedJsonFile(File(storageDir, INBOX_FILE), cipher), nowMs = nowMs)
+  private val people = PersonalizationStore(EncryptedJsonFile(File(storageDir, PEOPLE_FILE), cipher))
   private val scorer = NotificationScorer()
   private val semanticModel = AndroidNotificationSemanticModel(context)
   /** Last audible alert per chat; only touched on the worker thread. */
@@ -70,7 +80,7 @@ class NotificationEngine private constructor(private val context: Context) {
     NotificationListenerHealth.markEvent(context)
     if (!isCurrent() || !NotificationAccessChecker.isEnabled(context) || !NotificationAdaptationSettings.isEnabled(context)) return
 
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     val packageName = sbn.packageName
     val parsed = AndroidNotificationParser.parse(notification, packageName, sbn.postTime)
     val id = stableNotificationId(sbn.key)
@@ -109,13 +119,11 @@ class NotificationEngine private constructor(private val context: Context) {
     val tier = PersonalizationModel.tierFor(state, parsed.senderKey, parsed.conversationKey).takeUnless { it == SenderTier.UNKNOWN }
       ?: LocalSenderTierResolver.resolve(history.notificationRecords(), parsed.senderKey, parsed.conversationKey)
     val rule = PersonalizationModel.ruleFor(state, parsed.senderKey, parsed.conversationKey)
-    val contextSnapshot = AndroidContextSnapshotProvider(context).snapshot()
-    val contextDecision = InterruptibilityClassifier().classify(contextSnapshot)
     val score = scorer.scoreGuarded(
       meaning, body, tier,
       PersonalizationModel.signalFor(state, parsed.senderKey, parsed.conversationKey, now),
       rule, SourceAppCategory.of(packageName),
-      NotificationContextSignal(contextDecision.score, contextSnapshot.calendarBusy, contextDecision.reasonCodes)
+      contextSignalProvider()
     )
     val canPost = AttuneNotificationChannels.canPost(context)
     var decision = NotificationAdaptationPolicy.decide(
@@ -261,7 +269,7 @@ class NotificationEngine private constructor(private val context: Context) {
     val id = stableNotificationId(sbn.key)
     PendingActionRegistry.remove(id)
     val record = history.findNotification(id) ?: return
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     val learned = when (reason) {
       NotificationListenerService.REASON_CLICK -> FeedbackKind.OPENED
       NotificationListenerService.REASON_CANCEL, NotificationListenerService.REASON_CANCEL_ALL -> FeedbackKind.DISMISSED
@@ -324,7 +332,7 @@ class NotificationEngine private constructor(private val context: Context) {
       launchApp(packageName, target) -> "opened_app"
       else -> return "unavailable"
     }
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     // Opening the chat itself reads every unread message of it.
     val affected = if (result == "opened_original") {
       inbox.forNotification(notificationId).filter { it.isActive }
@@ -352,7 +360,7 @@ class NotificationEngine private constructor(private val context: Context) {
     RemoteInput.addResultsToIntent(inputs, fillIn, results)
     val sent = runCatching { action.actionIntent.send(context, 0, fillIn); true }.getOrDefault(false)
     if (!sent) return "failed"
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     inbox.forNotification(notificationId).filter { it.isActive }.forEach {
       learn(it, FeedbackKind.REPLIED, now)
       inbox.setState(it.id, InboxState.REPLIED)
@@ -371,7 +379,7 @@ class NotificationEngine private constructor(private val context: Context) {
     val forwarded = currentActions(notificationId, entry)?.markRead?.actionIntent
       ?.let { runCatching { it.send(); true }.getOrDefault(false) } ?: false
     if (!forwarded) return false
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     inbox.forNotification(notificationId).filter { it.isActive }.forEach {
       learn(it, FeedbackKind.OPENED, now)
       inbox.setState(it.id, InboxState.OPENED)
@@ -384,7 +392,7 @@ class NotificationEngine private constructor(private val context: Context) {
 
   /** Explicit or implicit feedback on one message; returns the re-scored message for the screen. */
   fun feedback(id: String, kind: FeedbackKind): Map<String, Any?>? {
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     val entry = inbox.find(id)
     if (entry != null) {
       val state = people.update {
@@ -626,7 +634,7 @@ class NotificationEngine private constructor(private val context: Context) {
 
   /** A tag or rule change re-explains the waiting messages of that chat (it does not re-route them). */
   private fun rescoreActive(key: String, state: PersonalizationState) {
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     inbox.all().filter { it.isActive && (it.conversationKey == key || it.senderKey == key) }.forEach { entry ->
       val rescored = rescore(entry.explanation, entry.packageName, entry.senderKey, entry.conversationKey, state, now)
       inbox.update(entry.id) {
@@ -665,7 +673,7 @@ class NotificationEngine private constructor(private val context: Context) {
       else -> return // Attune itself, a timeout, or a channel change removed it.
     }
     val notificationId = tag.removePrefix(TAG_PRIORITY_PREFIX)
-    val now = System.currentTimeMillis()
+    val now = nowMs()
     val newState = if (kind == FeedbackKind.OPENED) InboxState.OPENED else InboxState.DISMISSED
     // Tapping opens the chat, which reads all of it; swiping dismisses what the alert showed.
     val affected = inbox.forNotification(notificationId).filter {
@@ -966,6 +974,10 @@ class NotificationEngine private constructor(private val context: Context) {
 
     fun get(context: Context): NotificationEngine = instance ?: synchronized(this) {
       instance ?: NotificationEngine(context.applicationContext).also { instance = it }
+    }
+
+    internal fun setInstanceForTest(testInstance: NotificationEngine?) {
+      synchronized(this) { instance = testInstance }
     }
 
     /** Queue work in order; never throws into the caller (a listener callback must not crash). */

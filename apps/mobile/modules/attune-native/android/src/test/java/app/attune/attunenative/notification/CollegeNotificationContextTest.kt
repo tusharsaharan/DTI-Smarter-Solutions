@@ -92,7 +92,7 @@ class CollegeNotificationContextTest {
 
   @Test
   fun narrowNoEventGrammarMayCrossOnlyTheNegationScopeGuard() {
-    listOf("No class today", "Aaj class nahi hai", "Kal maths class nahi hogi", "No lecture tomorrow.")
+    listOf("No class today", "Aaj class nahi hai", "Kal maths class nahi hogi", "kal ki class nahi hogi", "No lecture tomorrow.")
       .forEach {
         assertSchedule(it, "college_current_schedule_cancellation")
         assertTrue("college_explicit_no_event" in refine(it).reasonCodes)

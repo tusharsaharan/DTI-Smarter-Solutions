@@ -43,7 +43,8 @@ object AndroidNotificationParser {
       ?: return emptyList()
     val selfPerson = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       @Suppress("DEPRECATION")
-      runCatching { extras.getParcelable(KEY_MESSAGING_USER) as? Person }.getOrNull()
+      runCatching { extras.getParcelable(Notification.EXTRA_MESSAGING_PERSON) as? Person }.getOrNull()
+        ?: runCatching { extras.getParcelable(KEY_MESSAGING_USER) as? Person }.getOrNull()
     } else {
       null
     }
