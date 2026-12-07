@@ -199,6 +199,15 @@ class NotificationAndroidDeviceSimulationTest {
       assertTrue(hinglish.maxSupportSimilarity >= 0.60f)
       assertEquals(0.9952068f, contextual.similarity, 0.005f)
       assertEquals(0.9925253f, contextual.margin, 0.005f)
+
+      // Long >= 128-token emails blend head and tail windows instead of returning null.
+      val longEmailPreamble = List(28) {
+        "Hello student here are the general campus reading notes and newsletter highlights for your semester."
+      }.joinToString(" ")
+      val longEmail = "$longEmailPreamble Please submit the signed clearance form before 5 pm tomorrow."
+      val longDiag = model.inspectMatch(longEmail)
+      assertNotNull("Expected head+tail semantic inference on >=128-token email", longDiag)
+      assertEquals(NotificationAdaptationAction.REPOST_ATTUNE, guardedDecision(longEmail, "com.google.android.gm"))
     } finally {
       model.close()
     }

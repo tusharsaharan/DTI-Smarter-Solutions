@@ -142,10 +142,25 @@ class AndroidNotificationSemanticModel(private val context: Context) : AutoClose
   }
 
   private fun inferEmbedding(text: String): FloatArray? {
-    if (text.isBlank() || text.length > 2_048 || !prepare()) return null
+    if (text.isBlank() || text.length > 4_096 || !prepare()) return null
     val ids = tokenizer!!.encode(text)
-    // A truncated prefix may omit a cancellation or new action at the end. Abstain instead.
-    if (ids.size >= 128) return null
+    if (ids.size < 128) return runEncoder(ids)
+    // For long emails/messages (>= 128 tokens), blend head (subject + opening) and tail
+    // (closing deadlines or cancellations) rather than dropping inference completely.
+    val head = runEncoder(ids) ?: return null
+    val tailStart = (text.length - 550).coerceAtLeast(0)
+    if (tailStart == 0) return head
+    val tail = runEncoder(tokenizer!!.encode(text.substring(tailStart))) ?: return head
+    val blended = FloatArray(head.size) { i -> 0.55f * head[i] + 0.45f * tail[i] }
+    var normSq = 0.0
+    for (v in blended) normSq += v.toDouble() * v
+    val norm = kotlin.math.sqrt(normSq).toFloat()
+    if (!norm.isFinite() || norm < 1e-6f) return head
+    for (i in blended.indices) blended[i] /= norm
+    return blended
+  }
+
+  private fun runEncoder(ids: LongArray): FloatArray? {
     return try {
       OnnxTensor.createTensor(environment, arrayOf(ids)).use { tokens ->
         OnnxTensor.createTensor(environment, arrayOf(LongArray(ids.size) { 1L })).use { mask ->

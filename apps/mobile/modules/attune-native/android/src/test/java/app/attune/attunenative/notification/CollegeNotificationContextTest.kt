@@ -269,4 +269,12 @@ class CollegeNotificationContextTest {
       assertTrue(text, result.urgency.timeSensitive)
     }
   }
+
+  @Test
+  fun hinglishMatBhoolnaReminderStaysTimeSensitive() {
+    val result = refine("Kal 10 baje interview hai, blazer leke aana mat bhoolna")
+    assertEquals(NotificationIntent.TIME_SENSITIVE, result.intent)
+    assertFalse(result.abstain)
+    assertTrue(result.urgency.timeSensitive)
+  }
 }

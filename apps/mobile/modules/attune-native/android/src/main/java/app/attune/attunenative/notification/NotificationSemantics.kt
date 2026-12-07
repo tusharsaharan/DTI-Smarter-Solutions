@@ -182,7 +182,7 @@ object NotificationMeaningAnalyzer {
       return evidence(NotificationIntent.ACTION_REQUIRED, UrgencySignals(callbackRequest = requests.any { it.callback }, directMention = directMention), 0.60f, true, if (requests.all { it.flexible }) "nonurgent_action_request" else "action_priority_needs_context", when {
         anySuppressed -> "clauses_interpreted_separately"
         tokens.any { it in historyWords } -> "past_or_negated_urgency"
-        tokens.any { it in negationWords } -> "negation_scope_needs_context"
+        hasUnresolvedNegationToken(tokens) -> "negation_scope_needs_context"
         else -> "action_request"
       })
     }
@@ -203,7 +203,7 @@ object NotificationMeaningAnalyzer {
     return uncertain(when {
       quotedAmbiguity -> "quoted_context_unverified"
       clauses.any { it.hypothetical } -> "hypothetical_context_unverified"
-      tokens.any { it in negationWords } -> "negation_scope_needs_context"
+      hasUnresolvedNegationToken(tokens) -> "negation_scope_needs_context"
       else -> "meaning_requires_semantic_model"
     })
   }
@@ -259,7 +259,14 @@ object NotificationMeaningAnalyzer {
     val danger = assertedDangers.isNotEmpty() || quantifiedBreathingDanger.isNotEmpty()
     val safetyAction = matches(tokens, safetyActions).any { !negated(tokens, it.start, 3) && !hindiProhibition(tokens, it.start) }
     val hypotheticalStarts = matches(tokens, NotificationMeaningAnalyzer.hypothetical).map { it.start } + tokens.indices.filter { tokens[it] in hypotheticalCueWords }
-    val hypothetical = clause.conditionalContext || if (dangerSpans.isEmpty()) hypotheticalStarts.isNotEmpty() else hypotheticalStarts.any { it <= dangerSpans.minOf { span -> span.start } }
+    val firstHypothetical = hypotheticalStarts.minOrNull()
+    val hasLeadingUrgentAction = firstHypothetical != null && firstHypothetical > 0 &&
+      tokens.firstOrNull() !in hypotheticalCueWords &&
+      matches(tokens, NotificationMeaningAnalyzer.hypothetical).isEmpty() &&
+      actionPositions.any { it < firstHypothetical && it !in suppressedActions } &&
+      urgency.any { it < firstHypothetical && !negated(tokens, it, 3) }
+    val hypothetical = clause.conditionalContext ||
+      (!hasLeadingUrgentAction && if (dangerSpans.isEmpty()) hypotheticalStarts.isNotEmpty() else hypotheticalStarts.any { it <= dangerSpans.minOf { span -> span.start } })
     val deadline = hasDeadline(tokens) && action && !negatedAction && !pastContext
     val imminent = !pastContext && (matches(tokens, imminence).any { !negated(tokens, it.start, 3) } || tokens.indices.any { tokens[it] in setOf("now", "abhi", "turant") && !negated(tokens, it, 3) && !trailingNegation(tokens, it) } || tokens.windowed(3).withIndex().any { (at, part) -> part[0] in setOf("in", "within", "agle") && part[1].toIntOrNull()?.let { n -> n in 1..60 } == true && part[2] in setOf("minute", "minutes", "min", "mins") && !negated(tokens, at, 3) })
     val promotion = matches(tokens, promotions).any { !negated(tokens, it.start, 3) } || (tokens.any { it in setOf("buy", "shop", "order", "claim") } && tokens.any { it in setOf("our", "offer", "sale", "discount", "coupon", "cashback", "prize", "product", "online") })
@@ -276,9 +283,10 @@ object NotificationMeaningAnalyzer {
 
   private fun negated(tokens: List<String>, at: Int, window: Int): Boolean =
     (maxOf(0, at - window) until at).any { negative ->
+      val next = tokens.getOrNull(negative + 1)
       val urgencyScope = tokens[at] !in urgencyWords &&
         ((negative + 1 until at).any { tokens[it] in urgencyWords } || tokens.getOrNull(negative - 1) in urgencyWords)
-      tokens[negative] in negationWords && tokens.getOrNull(negative + 1) != "only" && !urgencyScope
+      tokens[negative] in negationWords && next != "only" && next != "forget" && !urgencyScope
     }
 
   private fun trailingNegation(tokens: List<String>, at: Int): Boolean =
@@ -305,8 +313,24 @@ object NotificationMeaningAnalyzer {
     } else SubjectNegation.UNCERTAIN
   }
 
-  private fun hindiProhibition(tokens: List<String>, at: Int): Boolean =
-    tokens.getOrNull(at + 1) == "mat" || tokens.getOrNull(at + 2) == "mat"
+  private fun hasUnresolvedNegationToken(tokens: List<String>): Boolean =
+    tokens.indices.any { idx ->
+      val token = tokens[idx]
+      if (token !in negationWords) return@any false
+      val next = tokens.getOrNull(idx + 1)
+      !(token == "mat" && next in setOf("bhoolna", "bhulna", "bhool")) &&
+        !(token == "not" && next == "forget")
+    }
+
+  private fun hindiProhibition(tokens: List<String>, at: Int): Boolean {
+    val matAt = when {
+      tokens.getOrNull(at + 1) == "mat" -> at + 1
+      tokens.getOrNull(at + 2) == "mat" -> at + 2
+      else -> return false
+    }
+    // "mat bhoolna" ("don't forget") reinforces a reminder rather than cancelling the preceding action.
+    return tokens.getOrNull(matAt + 1) !in setOf("bhoolna", "bhulna", "bhool")
+  }
 
   private fun trailingRecovery(tokens: List<String>, span: Span): Boolean {
     val following = tokens.drop(span.end).take(4)

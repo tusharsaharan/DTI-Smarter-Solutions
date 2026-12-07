@@ -28,7 +28,7 @@ object CollegeNotificationContext {
   private val futureDate = Regex("\\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|semester|january|february|march|april|may|june|july|august|september|october|november|december)\\b|\\b\\d{1,2}[/.-]\\d{1,2}(?:[/.-]\\d{2,4})?\\b")
   private val past = Regex("\\b(?:yesterday|ago|earlier|previously|already|tha|thi|thaa|thii|finished|ended|completed)\\b|\\blast\\s+(?:night|week|month|year|semester)\\b|\\bho\\s+chuk[ai]\\b")
   private val pastVerb = Regex("\\b(?:was|were|had)\\b")
-  private val negative = Regex("\\b(?:no|not|never|nahi|nahin|nhi|mat|without|isn't|aren't|wasn't|weren't|won't|isnt|arent|wont|didn't|didnt|don't|dont)\\b")
+  private val negative = Regex("\\b(?:no|not|never|nahi|nahin|nhi|without|isn't|aren't|wasn't|weren't|won't|isnt|arent|wont|didn't|didnt|don't|dont)\\b|\\bmat\\b(?!\\s+bh(?:oo|u)l)")
   private val unverified = Regex("\\b(?:forwarded|fwd|rumou?rs?|apparently|maybe|perhaps|probably|possibly|might|unconfirmed|shayad|suna|suni|if|unless|whether|agar|suppose|hypothetical)\\b|\\b(?:someone\\s+said|heard\\s+that|not\\s+confirmed|i\\s+think|i\\s+guess|ho\\s+sakta|for\\s+example|what\\s+if)\\b")
   private val material = Regex("\\b(?:notes?|readings?|slides?|syllabus|textbooks?|solutions?|resources?|memes?|jokes?|photos?|reels?|pasted|copied|template|example|tutorial|reference)\\b|\\b(?:old|previous|past|sample|practice|model)\\s+(?:exam\\s+)?(?:papers?|questions?)\\b")
   private val flexible = Regex("\\b(?:whenever|anytime|sometime|flexible|indefinitely|fursat)\\b|\\b(?:no\\s+(?:hurry|rush)|not\\s+urgent|take\\s+your\\s+time|when\\s+you\\s+have\\s+time|jab\\s+time\\s+mile|aaram\\s+se)\\b")

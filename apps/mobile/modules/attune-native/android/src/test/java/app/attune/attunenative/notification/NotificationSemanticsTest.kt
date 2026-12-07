@@ -251,4 +251,20 @@ class NotificationSemanticsTest {
     assertFalse(evidence.toString().contains("private-form-735"))
     assertTrue(evidence.confidence in 0f..1f)
   }
+
+  @Test fun doNotForgetReminderAndLeadingImperativeConditionalStayUrgent() {
+    val reminder = analyze("Don't forget to submit the form before 5 pm")
+    assertEquals(NotificationIntent.ACTION_REQUIRED, reminder.intent)
+    assertFalse(reminder.abstain)
+    assertTrue(reminder.urgency.deadline)
+    assertTrue(reminder.urgency.timeSensitive)
+    assertTrue(reminder.urgency.score > 0)
+
+    val fraudAlert = analyze("Reply YES or call immediately if you did not spend Rs 12000")
+    assertTrue(fraudAlert.intent in setOf(NotificationIntent.ACTION_REQUIRED, NotificationIntent.TIME_SENSITIVE))
+    assertFalse(fraudAlert.abstain)
+    assertTrue(fraudAlert.urgency.explicitUrgency)
+    assertTrue(fraudAlert.urgency.timeSensitive)
+    assertTrue(fraudAlert.urgency.score > 0)
+  }
 }
