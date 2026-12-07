@@ -30,14 +30,41 @@ const gazeHints: Record<string, string> = {
   calibrated_eye_direction_uncertain: 'Gaze is near your checked boundary. Keep your usual reading position or check again.',
 };
 
+const LOOKING = 'Likely looking at screen';
+const UNCERTAIN = 'Attention uncertain';
+const CAMERA_UNCERTAIN_GRACE_MS = 3_000;
+
+export function withAttentionDisplayGrace(
+  live: AttentionLiveStatus,
+  previous: AttentionLiveStatus | null,
+  nowMs = Date.now(),
+): AttentionLiveStatus {
+  if (!live.cameraUncertain || live.label === 'Screen off or locked' || live.label === 'Pocket or covered' ||
+    live.reason === 'face down estimate not gaze' || !previous) return live;
+  const deadline = previous.source === 'camera' && previous.label === LOOKING && previous.confidence > 0 &&
+    (previous.validUntilMs ?? 0) >= nowMs
+    ? nowMs + CAMERA_UNCERTAIN_GRACE_MS : previous.lookingGraceUntilMs;
+  return deadline !== undefined && deadline > nowMs ? { ...live, lookingGraceUntilMs: deadline } : live;
+}
+
+export function attentionDisplayLabel(live: AttentionLiveStatus): string {
+  if (live.lookingGraceUntilMs !== undefined) return LOOKING;
+  if (live.label === 'Screen off or locked' || live.source === 'camera') return live.label;
+  return live.cameraUncertain ? UNCERTAIN : 'Camera unavailable';
+}
+
 export function expireAttentionLive(live: AttentionLiveStatus, nowMs = Date.now()): AttentionLiveStatus {
   const attentionExpired = live.validUntilMs !== undefined && nowMs >= live.validUntilMs;
   const motionExpired = live.motionValidUntilMs !== undefined ? nowMs >= live.motionValidUntilMs : attentionExpired;
-  if (!attentionExpired && !motionExpired) return live;
+  const graceExpired = live.lookingGraceUntilMs !== undefined && nowMs >= live.lookingGraceUntilMs;
+  const estimateExpired = live.motionEstimate !== undefined && nowMs >= live.motionEstimate.validUntilMs;
+  if (!attentionExpired && !motionExpired && !graceExpired && !estimateExpired) return live;
   return {
     ...live,
-    ...(attentionExpired ? { label: 'Attention uncertain', confidence: 0, reason: 'Waiting for a fresh reading',
+    ...(attentionExpired ? { label: UNCERTAIN, confidence: 0, reason: 'Waiting for a fresh reading',
       cameraHint: undefined, validUntilMs: undefined } : {}),
+    ...(graceExpired ? { lookingGraceUntilMs: undefined } : {}),
+    ...(estimateExpired ? { motionEstimate: undefined } : {}),
     ...(motionExpired ? { phonePosition: 'Position unavailable', phoneMovement: 'No fresh motion reading',
       motionValidUntilMs: undefined } : {}),
   };
@@ -47,12 +74,13 @@ export function mapAttentionLive(record: Record<string, unknown>, nowMs = Date.n
   const source = attentionSource(record.source);
   const label = typeof record.label === 'string' ? record.label : 'UNKNOWN';
   const labels: Record<string, string> = {
-    ATTENDED: source === 'camera' ? 'Likely looking at screen' : 'Interaction suggests attention',
-    PASSIVE: source === 'camera' ? 'Likely looking away' : 'Likely passive use',
+    ATTENDED: source === 'camera' ? LOOKING : 'Interaction suggests attention',
+    PASSIVE: source === 'camera' ? 'Likely looking away'
+      : record.reason === 'pocket_or_covered_estimate' ? 'Pocket or covered' : 'Likely passive use',
     GLANCE: 'Brief foreground use',
     NOT_IN_USE: 'Screen off or locked',
     USAGE_ONLY: 'Foreground time · attention unknown',
-    UNKNOWN: 'Attention uncertain',
+    UNKNOWN: UNCERTAIN,
   };
   const motion = asMap(record.motion);
   const sensors = asMap(record.sensorStatus);
@@ -63,6 +91,7 @@ export function mapAttentionLive(record: Record<string, unknown>, nowMs = Date.n
   const active = [
     ['accelerometerRegistered', 'Accelerometer'], ['gravityRegistered', 'Gravity'],
     ['gyroscopeRegistered', 'Gyroscope'], ['proximityRegistered', 'Proximity'],
+    ['lightRegistered', 'Light'],
   ].filter(([key]) => sensors[key] === true).map(([, name]) => name);
   const historyWarning = sensors.error === 'attention_history_buffer_overflow' ? 'Some recent attention could not be saved'
     : sensors.error === 'attention_history_write_failed' ? 'Attention history storage unavailable' : undefined;
@@ -83,6 +112,17 @@ export function mapAttentionLive(record: Record<string, unknown>, nowMs = Date.n
   const hasMotion = motion.reliable === true || motion.postureReliable === true;
   const invalidMotionTiming = hasMotion && (motionDeadline === undefined || motionTime === undefined || motionTime < 0 ||
     motionTime > nowMs || motionDeadline < motionTime || motionDeadline - motionTime > 2_000);
+  const estimate = asMap(record.motionEstimate);
+  const estimateTime = estimate.timestampMs;
+  const estimateDeadline = estimate.validUntilMs;
+  const motionEstimate = estimate.source === 'sensor_fusion' && typeof estimateTime === 'number' &&
+    typeof estimateDeadline === 'number' && estimateTime >= 0 && estimateTime <= nowMs &&
+    estimateDeadline > nowMs && estimateDeadline - estimateTime <= 2_000
+    ? { label: estimate.label === 'ATTENDED' ? 'Likely in use'
+      : estimate.label === 'PASSIVE' && estimate.reason === 'pocket_or_covered_estimate' ? 'Pocket or covered'
+        : estimate.label === 'PASSIVE' ? 'Likely not in use' : UNCERTAIN,
+    validUntilMs: estimateDeadline }
+    : undefined;
   const live: AttentionLiveStatus = {
     label: labels[label] ?? labels.UNKNOWN,
     source,
@@ -99,6 +139,9 @@ export function mapAttentionLive(record: Record<string, unknown>, nowMs = Date.n
         : undefined),
     validUntilMs: invalidTiming || !validClaimSource ? nowMs : deadline,
     motionValidUntilMs: invalidMotionTiming ? nowMs : hasMotion ? motionDeadline : undefined,
+    cameraUncertain: (source === 'camera' && label === 'UNKNOWN' && !invalidTiming) ||
+      (typeof record.cameraReason === 'string' && label !== 'NOT_IN_USE' && record.source !== 'calibration'),
+    motionEstimate,
   };
   return expireAttentionLive(live, nowMs);
 }

@@ -174,6 +174,9 @@ export interface AttentionLiveStatus {
   cameraHint?: string;
   validUntilMs?: number;
   motionValidUntilMs?: number;
+  lookingGraceUntilMs?: number;
+  cameraUncertain?: boolean;
+  motionEstimate?: { label: string; validUntilMs: number };
 }
 
 export interface AttentionDay {

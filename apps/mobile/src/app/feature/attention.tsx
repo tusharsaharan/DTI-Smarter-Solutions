@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import { View, type DimensionValue } from 'react-native';
+import { Alert, View, type DimensionValue } from 'react-native';
+import { router } from 'expo-router';
 import { control, radius, space, useTheme } from '@/theme';
-import { Button, Card, PrivacyCard, Reveal, Screen, SectionHeader, Text } from '@/ui';
+import { Button, Card, Reveal, Row, Screen, SectionHeader, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
-import { GazeCalibration } from '@/components/GazeCalibration';
+import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
 import { useAttune } from '@/state/store';
+import { attentionDisplayLabel } from '@/state/attentionContract';
 import { minutes } from '@/lib/format';
 import { appDisplayName } from '@/lib/appDisplayName';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
 
 const camera = permissionList.find((p) => p.key === 'camera')!;
+const usage = permissionList.find((p) => p.key === 'usageAccess')!;
 
 export default function AttentionScreen() {
   const { c } = useTheme();
@@ -17,23 +20,32 @@ export default function AttentionScreen() {
   const { enabled, missing } = useAttune((s) => s.features.attention);
   const live = useAttune((s) => s.attentionLive);
   const [panel, setPanel] = useState<'history' | 'settings' | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = () => setMenuOpen(false);
+  const openCalibration = () => {
+    closeMenu();
+    router.push('/feature/gaze-calibration');
+  };
 
   const grant = () => openPermissionSettings(permissionList.find((p) => missing.includes(p.key)) ?? camera);
   const maxHour = day ? Math.max(1, ...day.hourly) : 1;
   const barW = (min: number, total: number) => (Math.max(0, Math.min(100, (min / Math.max(total, 1)) * 100)) + '%') as DimensionValue;
-  const source = live?.source === 'camera' ? 'Camera estimate'
-    : live?.source === 'sensors' ? 'Motion estimate'
-    : live?.source === 'usage' ? 'Android usage' : null;
-
   return (
-    <Screen compact title="True Screen Time" back hero={<FeatureHero feature="attention" onGrant={grant} />} bottomInset={space[4]}>
+    <Screen compact fixed={panel === null} title="True Screen Time" back hero={<FeatureHero feature="attention" onGrant={grant} />} bottomInset={space[4]}
+      action={<FeatureMenuButton label="Screen Time options" open={menuOpen} onPress={() => setMenuOpen(true)} />}>
       {enabled && (
-        <Card style={{ gap: space[2] }}>
-          <Text variant="title3">{live?.label ?? 'Waiting for a reading'}</Text>
-          {source && <Text variant="callout" tone="secondary">{source}</Text>}
-          {live?.source === 'sensors' && live.sensorSummary && (
-            <Text variant="caption" tone="secondary">{live.sensorSummary}</Text>
-          )}
+        <Card style={{ gap: space[4] }}>
+          <View style={{ gap: space[1] }}>
+            <Text variant="caption" tone="secondary">Camera estimate</Text>
+            <Text variant="bodyMedium">{live ? attentionDisplayLabel(live) : 'Waiting for a reading'}</Text>
+          </View>
+          <View style={{ gap: space[1] }}>
+            <Text variant="caption" tone="secondary">Motion estimate</Text>
+            <Text variant="bodyMedium">{live?.motionEstimate?.label ?? 'Waiting for motion'}</Text>
+            {live?.phonePosition && live.phonePosition !== 'Position unavailable' && (
+              <Text variant="caption" tone="secondary">{live.phonePosition}</Text>
+            )}
+          </View>
         </Card>
       )}
 
@@ -134,15 +146,18 @@ export default function AttentionScreen() {
       {panel === 'settings' && (
         <>
           {live?.cameraHint && <Text variant="callout" tone="secondary">{live.cameraHint}</Text>}
-          <GazeCalibration enabled={enabled} />
-          <Button label="Camera access" variant="secondary" full onPress={() => openPermissionSettings(camera)} />
-          <PrivacyCard
-            senses="App usage, motion and optional camera gaze."
-            stays="Daily totals and optional calibration."
-            never="Camera frames or raw motion readings."
-          />
+          <Button label="Gaze calibration" variant="secondary" full onPress={openCalibration} />
         </>
       )}
+      <FeatureMenu label="Screen Time options" open={menuOpen} onClose={closeMenu}>
+        <Row title="Gaze calibration" onPress={openCalibration} />
+        <Row title="Camera access" onPress={() => { closeMenu(); openPermissionSettings(camera); }} />
+        <Row title="Usage access" onPress={() => { closeMenu(); openPermissionSettings(usage); }} />
+        <Row title="Privacy" last onPress={() => {
+          closeMenu();
+          Alert.alert('Screen Time privacy', 'Daily totals and calibration stay on this phone. Camera frames and raw sensor readings are discarded.');
+        }} />
+      </FeatureMenu>
     </Screen>
   );
 }
