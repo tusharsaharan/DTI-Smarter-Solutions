@@ -101,14 +101,14 @@ Attune is verified across four automated layers on macOS + Android 15 (`attune_a
 
 | Verification Layer | Scope | Command | Observed Result |
 |---|---|---|---|
-| **TypeScript, Lint & Emoji Guard** | Strict TS, ESLint, 27 Vitest suites across all features | `cd apps/mobile && npm run typecheck && npm test && npm run lint` | **190 / 190 tests passed** (362 files emoji-clean) |
-| **Kotlin JVM Unit Tests** | 57 test classes across all 5 native modules (`notification`, `keyboard`, `focus`, `dnd`, `context`, `attention`, `ambient`, `history`) | `cd apps/mobile/android && ./gradlew :attune-native:testDebugUnitTest` | **628 / 628 tests passed** (0 failed, 0 skipped) |
-| **Android Instrumented Tests (`androidTest`)** | Real Android 15 OS: ONNX CPU inference, Keystore AES-GCM, `REPOST_ATTUNE`, `RemoteInput` & `Mark as read` forwarding, channels, Focus/Attention/Ambient fallbacks | `cd apps/mobile/android && ./gradlew :attune-native:connectedDebugAndroidTest` | **10 / 10 tests passed** |
-| **Emulator E2E (`adb` + `dumpsys`)** | Live `NotificationListenerService`, digest holding, `KEEP_ORIGINAL`, `am kill` restart recovery, Doze + `rare` standby bucket | `./apps/mobile/modules/attune-native/android/scripts/notify-emulator-e2e.sh` | **9 / 9 checks passed** |
+| **TypeScript, Lint & Emoji Guard** | Strict TS, ESLint, 27 Vitest suites across all features | `cd apps/mobile && npm run typecheck && npm test && npm run lint` | **191 / 191 tests passed** (376 files emoji-clean) |
+| **Kotlin JVM Unit Tests** | 62 test classes across all 5 native modules (`notification`, `keyboard`, `focus`, `dnd`, `context`, `attention`, `ambient`, `history`) | `cd apps/mobile/android && ./gradlew :attune-native:testDebugUnitTest` | **676 / 676 executions passed** (0 failed, 0 skipped) |
+| **Android Instrumented Tests (`androidTest`)** | Real Android 15 OS: Priority Inbox ONNX/Keystore/`REPOST_ATTUNE` suite (6 tests verified at `5f8f148`), plus Focus/Attention/Ambient/Keyboard tests (11 total `@Test`s) | `cd apps/mobile/android && ./gradlew :attune-native:connectedDebugAndroidTest` | **6 / 6 Priority Inbox instrumented tests passed** |
+| **Emulator E2E (`adb` + `dumpsys`)** | Live `NotificationListenerService`, digest holding, `KEEP_ORIGINAL`, `am kill` restart recovery, Doze + `rare` standby bucket | `./apps/mobile/modules/attune-native/android/scripts/notify-emulator-e2e.sh` | **8 / 8 checks passed** |
 | **Unified All-Features Runner** | Runs all automated layers sequentially | `./scripts/test-all.sh` | Automated end-to-end verification |
 | **Federated Learning Server** | API security, FedAvg aggregation, DP verification | `cd server/fl && pytest` | Pytest suite included in `server/fl/tests` |
 
-*(Physical-phone hardware checks — live front-camera gaze, live room microphone dB, and third-party WhatsApp/Telegram/Gmail `RemoteInput` actions — are documented in [PRIORITY_INBOX_DEVICE_TESTS.md](apps/mobile/modules/attune-native/android/PRIORITY_INBOX_DEVICE_TESTS.md).)*
+*(Detailed Priority Inbox architecture, evaluation, and verification SHA records live in [PRIORITY_INBOX.md](apps/mobile/modules/attune-native/android/PRIORITY_INBOX.md); manual third-party app and OEM checks live in [PRIORITY_INBOX_DEVICE_TESTS.md](apps/mobile/modules/attune-native/android/PRIORITY_INBOX_DEVICE_TESTS.md).)*
 
 ---
 
@@ -119,8 +119,10 @@ Attune is verified across four automated layers on macOS + Android 15 (`attune_a
 ├── apps/
 │   └── mobile/                       # Expo (React Native) Android app
 │       ├── modules/attune-native/    # Local Kotlin Expo module (services, IME, listeners)
+│       │   ├── android/PRIORITY_INBOX.md              # Priority Inbox spec, tests & verified SHAs
+│       │   ├── android/PRIORITY_INBOX_DEVICE_TESTS.md # Manual third-party & OEM phone checklist
 │       │   ├── android/src/main/     # Native Kotlin source, assets, AndroidManifest
-│       │   ├── android/src/test/     # Kotlin JVM unit tests (57 classes)
+│       │   ├── android/src/test/     # Kotlin JVM unit tests (62 classes)
 │       │   └── android/src/androidTest/ # Android instrumented tests
 │       ├── src/
 │       │   ├── app/                  # Expo Router screens (tabs, onboarding, 5 features)
@@ -132,8 +134,8 @@ Attune is verified across four automated layers on macOS + Android 15 (`attune_a
 ├── models/                           # On-device ONNX notification model & attention evaluation
 ├── packages/
 │   └── design-tokens/                # Shared design tokens (typography, colors, motion)
-├── presentation/                     # DTI report LaTeX source, diagrams, and design docs
-├── scripts/                          # Unified test runners (test-all.sh, test-priority-inbox.sh)
+├── presentation/                     # DTI report LaTeX, diagrams, & design specs (DESIGN_PROMPT.md)
+├── scripts/                          # Repo hygiene & test runners (check-no-emoji, test-all, test-priority-inbox)
 ├── server/
 │   └── fl/                           # Federated Learning server (FastAPI + Flower + Docker)
 ├── AGENTS.md                         # Engineering principles and definition of done

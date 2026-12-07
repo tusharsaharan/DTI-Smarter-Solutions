@@ -1,6 +1,6 @@
 # Attune — Complete Project Context & Canva/Figma Master Prompt (Submission Point 5)
 
-> **How to use this file:** Share or upload **only this file (`5.md`)** in a fresh ChatGPT conversation (with Canva / design tools enabled). It contains the complete, self-contained project context, exact design tokens, real UI architecture, verified technical facts, team attributions, and exact canvas blueprints needed to generate **Requirement 5: Design and Supporting Files (wireframes, prototypes, design system, and mind maps)**.
+> **How to use this file:** Share or upload **only this file (`presentation/DESIGN_PROMPT.md`)** in a fresh ChatGPT conversation (with Canva / design tools enabled). It contains the complete, self-contained project context, exact design tokens, real UI architecture, verified technical facts, team attributions, and exact canvas blueprints needed to generate **Requirement 5: Design and Supporting Files (wireframes, prototypes, design system, and mind maps)**.
 
 ---
 
