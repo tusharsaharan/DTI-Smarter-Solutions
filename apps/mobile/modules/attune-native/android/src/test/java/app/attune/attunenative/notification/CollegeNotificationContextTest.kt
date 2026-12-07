@@ -34,6 +34,43 @@ class CollegeNotificationContextTest {
   }
 
   @Test
+  fun shortGmailCancellationSurfacesWithoutGuessingDatesOrPromotingQuestions() {
+    val preview = "CLASS CANCEL"
+    val parsed = NotificationParser.parseSnapshot(
+      NotificationExtrasSnapshot(text = preview, bigText = "$preview\n$preview"),
+      packageName = "com.google.android.gm"
+    )
+    val body = parsed.latestTextForScoring
+    assertEquals(preview, body)
+    val meaning = CollegeNotificationContext.refine(body, NotificationMeaningAnalyzer.analyze(body), isEmail = true)
+    assertEquals(NotificationIntent.TIME_SENSITIVE, meaning.intent)
+    assertTrue(CollegeNotificationContext.EMAIL_CANCELLATION in meaning.reasonCodes)
+    val score = NotificationScorer().scoreGuarded(
+      meaning, body, SenderTier.UNKNOWN, PersonalSignal.NONE, ChatRule.AUTO,
+      SourceAppCategory.EMAIL, NotificationContextSignal()
+    )
+    assertTrue(score.points >= NotificationAdaptationPolicy.HIGH_SCORE_THRESHOLD)
+    assertFalse(CollegeNotificationContext.EMAIL_CANCELLATION in refine(preview).reasonCodes)
+    listOf("Class cancelled?", "Old class cancelled", "Maybe class cancelled").forEach { text ->
+      val uncertain = CollegeNotificationContext.refine(text, NotificationMeaningAnalyzer.analyze(text), isEmail = true)
+      assertFalse(text, CollegeNotificationContext.EMAIL_CANCELLATION in uncertain.reasonCodes)
+    }
+  }
+
+  @Test
+  fun vivaWithMisspelledTomorrowAndSpacedTimeIsStillPriority() {
+    val text = "tomrrow viva in cc3 at 4: 30 om"
+    assertSchedule(text, "college_current_schedule")
+    val meaning = refine(text)
+    val score = NotificationScorer().scoreGuarded(
+      meaning, text, SenderTier.UNKNOWN, PersonalSignal.NONE, ChatRule.AUTO,
+      SourceAppCategory.MESSAGING, NotificationContextSignal()
+    )
+    assertTrue(score.points >= NotificationAdaptationPolicy.HIGH_SCORE_THRESHOLD)
+    assertFalse(refine("Maybe tomrrow viva in cc3 at 4: 30 om").reasonCodes.contains("college_current_schedule"))
+  }
+
+  @Test
   fun englishUpcomingCancellationsRemainImportantScheduleUpdates() {
     listOf(
       "Tomorrow's exam is cancelled.",

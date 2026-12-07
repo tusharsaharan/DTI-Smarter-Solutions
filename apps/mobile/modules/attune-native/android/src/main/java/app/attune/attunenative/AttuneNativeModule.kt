@@ -111,7 +111,19 @@ class AttuneNativeModule : Module() {
     }
 
     AsyncFunction("setNotificationAdaptationEnabled") { enabled: Boolean ->
-      NotificationAdaptationSettings.setEnabled(requireContext(), enabled)
+      NotificationAdaptationSettings.setEnabled(requireContext(), enabled).also { saved ->
+        if (saved && enabled) AttuneNotificationListenerService.reviewCurrentNotifications()
+      }
+    }
+
+    AsyncFunction("reviewVisibleNotifications") {
+      AttuneNotificationListenerService.reviewCurrentNotifications()
+    }
+
+    AsyncFunction("dismissOriginalNotification") { id: String, postedAtMs: Long, promise: Promise ->
+      AttuneNotificationListenerService.dismissCurrentOriginal(id, postedAtMs) { dismissed ->
+        promise.resolve(dismissed)
+      }
     }
 
     AsyncFunction("deleteNotificationRecord") { id: String ->

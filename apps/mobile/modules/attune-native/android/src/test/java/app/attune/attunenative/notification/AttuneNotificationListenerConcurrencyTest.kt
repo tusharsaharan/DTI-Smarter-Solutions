@@ -98,6 +98,27 @@ class AttuneNotificationListenerConcurrencyTest {
   }
 
   @Test
+  fun lateReviewStillChecksSupersession() {
+    val clock = AtomicLong(1_000L)
+    val coordinator = ListenerPostCoordinator(nowElapsedMs = { clock.get() })
+    val queued = ArrayDeque<() -> Unit>()
+    coordinator.onConnected()
+    var reviewed = 0
+    coordinator.enqueue("chat", post = { queued.addLast(it); true }, allowLateReview = true) { current ->
+      assertTrue(current())
+      reviewed++
+    }
+    clock.addAndGet(6_000L)
+    queued.removeFirst().invoke()
+    assertEquals(1, reviewed)
+
+    coordinator.enqueue("chat", post = { queued.addLast(it); true }, allowLateReview = true) { reviewed++ }
+    coordinator.cancel("chat")
+    queued.removeFirst().invoke()
+    assertEquals(1, reviewed)
+  }
+
+  @Test
   fun disconnectAndQueueOverflowFailOpenAndClearPendingToken() {
     val coordinator = ListenerPostCoordinator(nowElapsedMs = { 0L })
     assertFalse("Disconnected listener must not accept tasks", coordinator.enqueue("k0", post = { true }) {})

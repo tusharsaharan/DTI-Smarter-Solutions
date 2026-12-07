@@ -75,6 +75,19 @@ class NotificationInboxTest {
   // ── Held messages stay readable after a restart, and only encrypted ──
 
   @Test
+  fun androidClearingOnlyArchivesMatchingRetainedPreviews() {
+    val inbox = store()
+    assertTrue(inbox.upsert(entry("routed", verdict = InboxVerdict.PRIORITY)))
+    assertTrue(inbox.upsert(entry("preview", verdict = InboxVerdict.PRIORITY).copy(sourceRetained = true)))
+    assertTrue(inbox.upsert(entry("other", notificationId = "chat-2").copy(sourceRetained = true)))
+    assertFalse(inbox.reconcileRetainedSources(now - 1L) { false })
+    assertTrue(inbox.reconcileRetainedSources(now) { it == "chat-2" })
+    assertEquals(InboxState.READ_ELSEWHERE, inbox.find("preview")?.state)
+    assertEquals(InboxState.ACTIVE, inbox.find("routed")?.state)
+    assertEquals(InboxState.ACTIVE, inbox.find("other")?.state)
+  }
+
+  @Test
   fun legacyDigestImportsIntoEncryptedInboxWithoutResettingExistingEntryState() {
     val json = """{"version":1,"entries":[{"id":"old-source","packageName":"com.whatsapp",
       "postedAtMs":$now,"title":"Class","text":"Previous held text","score":21}]}"""
