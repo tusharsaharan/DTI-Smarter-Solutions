@@ -80,7 +80,7 @@ object NotificationMeaningAnalyzer {
   private val imminence = phrases("right now", "straight away", "in a minute", "in one minute", "in five minutes", "in ten minutes", "in two minutes", "within minutes", "before it closes", "last chance to submit", "aaj raat tak")
   private val pastPhrases = phrases("last night", "last week", "last month", "used to", "had an emergency", "was an emergency", "was urgent", "was cancelled", "was canceled", "ho chuka", "ho chuki")
   private val hypothetical = phrases("what if", "imagine if", "suppose", "for example", "example of", "if someone", "if you ever", "in case of", "agar kabhi")
-  private val hypotheticalCueWords = setOf("if", "agar", "tutorial", "hypothetical")
+  private val hypotheticalCueWords = setOf("if", "agar", "tutorial", "hypothetical", "notes", "tension")
   private val promotions = phrases("buy now", "shop now", "flash sale", "sale ends", "limited time offer", "limited period offer", "discount code", "coupon code", "get cashback", "claim your prize", "win a prize", "special offer", "offer ends")
   private val acknowledgments = phrases("thank you", "thanks", "good morning", "good night", "photo shared", "sent a photo", "sent a sticker", "sent a gif", "happy birthday", "shukriya", "dhanyavaad")
 
@@ -98,7 +98,7 @@ object NotificationMeaningAnalyzer {
     val concreteObject = tokens.any { it in actionObjects }
     // 'No' alone needs an antecedent; 'no emergency' has an explicit negated predicate.
     // Reply words must not turn a self-contained status statement into a contextless reply.
-    val shortReference = tokens.size <= 7 && !concreteObject &&
+    val shortReference = tokens.size <= 7 && !concreteObject && matches(tokens, callbacks).isEmpty() &&
       (tokens.any { it in referenceWords && it !in replyWords } || tokens.all { it in replyWords })
     if (shortReference && tokens.none { it in actionWords } && !isExactAcknowledgment(tokens)) {
       return uncertain(if (priorExists) "thread_context_needed" else "ambiguous_reference")
@@ -158,7 +158,7 @@ object NotificationMeaningAnalyzer {
     }
 
     if (urgentRequests.isNotEmpty()) {
-      val contextMissing = shortReference && !concreteObject
+      val contextMissing = shortReference && !concreteObject && requests.none { it.callback }
       return evidence(
         NotificationIntent.ACTION_REQUIRED,
         UrgencySignals(
@@ -191,6 +191,9 @@ object NotificationMeaningAnalyzer {
       return evidence(NotificationIntent.CANCELLED_OR_RESOLVED, UrgencySignals(), if (ambiguous) 0.45f else 0.82f, ambiguous, "cancellation_or_resolution")
     }
     if (clauses.all { it.historical || it.resolved || it.negatedUrgency } && anySuppressed) {
+      if (clauses.any { it.question } && clauses.none { it.resolved || it.negatedUrgency }) {
+        return uncertain("past_question_requires_context")
+      }
       return evidence(NotificationIntent.INFORMATIONAL, UrgencySignals(), 0.76f, false, "past_or_negated_urgency")
     }
     if (isExactAcknowledgment(tokens) && !document.quoted) {
@@ -317,7 +320,11 @@ object NotificationMeaningAnalyzer {
   private fun parse(raw: String): Document {
     val normalized = normalize(raw)
     val lines = normalized.lines()
-    val forwarded = lines.any { it.trimStart().startsWith("forwarded") || it.trimStart().startsWith("fwd:") || it.trimStart().startsWith("forwarded message") }
+    val forwarded = lines.any {
+      val trimmed = it.trimStart()
+      trimmed.startsWith("forwarded") || trimmed.startsWith("fwd:") || trimmed.startsWith("forwarded message") ||
+        trimmed.startsWith("example:") || trimmed.startsWith("template:")
+    }
     var quoted = false
     var quote: Char? = null
     val output = StringBuilder()

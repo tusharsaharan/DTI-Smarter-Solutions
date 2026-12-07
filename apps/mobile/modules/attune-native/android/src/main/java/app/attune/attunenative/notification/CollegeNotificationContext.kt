@@ -30,7 +30,7 @@ object CollegeNotificationContext {
   private val unverified = Regex("\\b(?:forwarded|fwd|rumou?rs?|apparently|maybe|perhaps|probably|possibly|might|unconfirmed|shayad|suna|suni|if|unless|whether|agar|suppose|hypothetical)\\b|\\b(?:someone\\s+said|heard\\s+that|not\\s+confirmed|i\\s+think|i\\s+guess|ho\\s+sakta|for\\s+example|what\\s+if)\\b")
   private val material = Regex("\\b(?:notes?|readings?|slides?|syllabus|textbooks?|solutions?|resources?|memes?|jokes?|photos?|reels?|pasted|copied|template|example|tutorial|reference)\\b|\\b(?:old|previous|past|sample|practice|model)\\s+(?:exam\\s+)?(?:papers?|questions?)\\b")
   private val flexible = Regex("\\b(?:whenever|anytime|sometime|flexible|indefinitely|fursat)\\b|\\b(?:no\\s+(?:hurry|rush)|not\\s+urgent|take\\s+your\\s+time|when\\s+you\\s+have\\s+time|jab\\s+time\\s+mile|aaram\\s+se)\\b")
-  private val nonAssertion = Regex("\\b(?:tell|ask|check|know|find|discuss|about|regarding|hope|hate|love|fear|worry|studying|prepare|revision)\\b|^(?:is|are|will|does|do|did|when|where|why|can|could|kya|kab|kahan|kaise)\\b")
+  private val nonAssertion = Regex("\\b(?:tell|ask|check|know|find|discuss|about|regarding|hope|hate|love|fear|worry|tension|studying|prepare|revision)\\b|^(?:is|are|will|does|do|did|when|where|why|can|could|kya|kab|kahan|kaise)\\b")
   private val mixed = Regex("\\b(?:but|however|although|lekin|magar)\\b")
   private val terseSchedule = Regex("^(?:(?:the|our|my|your|college|university|maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,3}(?:exams?|examinations?|viva|practical|lecture|class|lab|interview|appointment|placement)(?:\\s+(?:is|are|will|be|scheduled|for|on|today|tonight|tomorrow|aaj|kal|hai|hoga|hogi|honge))+[.!]?$" )
 

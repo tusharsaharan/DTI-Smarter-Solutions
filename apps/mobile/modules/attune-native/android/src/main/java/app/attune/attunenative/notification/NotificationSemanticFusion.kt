@@ -8,9 +8,15 @@ object NotificationSemanticFusion {
     corroborated: Boolean = false
   ): NotificationMeaningEvidence {
     if (!rules.canRefineWithModel) return rules
-    if (model == null) return rules.copy(
-      abstain = true, reasonCodes = (rules.reasonCodes + "semantic_model_abstained").distinct()
-    )
+    if (model == null) {
+      val confirmedUrgentRule = rules.intent == NotificationIntent.ACTION_REQUIRED && !rules.abstain &&
+        (rules.urgency.deadline || rules.urgency.timeSensitive || rules.urgency.explicitUrgency)
+      return rules.copy(
+        abstain = if (confirmedUrgentRule) false else true,
+        canRefineWithModel = false,
+        reasonCodes = (rules.reasonCodes + "semantic_model_abstained").distinct()
+      )
+    }
     val lowPriority = setOf(NotificationIntent.INFORMATIONAL, NotificationIntent.PROMOTION, NotificationIntent.CANCELLED_OR_RESOLVED)
     if ((rules.intent in lowPriority && rules.intent != model.intent) ||
       (model.intent in lowPriority && rules.intent != model.intent)) {
