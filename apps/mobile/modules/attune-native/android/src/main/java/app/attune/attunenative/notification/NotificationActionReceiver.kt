@@ -18,7 +18,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
     val pending = goAsync()
     val engine = NotificationEngine.get(context)
-    val queued = NotificationEngine.post {
+    val queued = NotificationEngine.postAction {
       try {
         when (action) {
           ACTION_REPLY -> {
@@ -33,7 +33,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
         pending.finish()
       }
     }
-    if (!queued) pending.finish()
+    if (!queued) {
+      if (action == ACTION_REPLY) engine.showReplyFallback(notificationId)
+      pending.finish()
+    }
   }
 
   companion object {

@@ -29,6 +29,7 @@ const ENV_LABEL: Record<NoiseEnvironment, string> = {
 const DB_LO = 30;
 const DB_HI = 90;
 const mic = permissionList.find((p) => p.key === 'microphone')!;
+const warnings = permissionList.find((p) => p.key === 'postNotifications')!;
 
 function ambientStatus(sample: { reason?: string; source?: string }) {
   const reason = sample.reason ?? '';
@@ -48,6 +49,7 @@ export default function VolumeScreen() {
   const enabled = useAttune((s) => s.features.volume.enabled);
   const [now, setNow] = useState(Date.now);
   const micStatus = useAttune((s) => s.permissions.microphone);
+  const needsWarningPermission = useAttune((s) => s.features.volume.missing.includes('postNotifications'));
   const [minVol, setMinVol] = useState(0.15);
   const [maxVol, setMaxVol] = useState(0.9);
   const [leaveHeadphones, setLeaveHeadphones] = useState(true);
@@ -101,7 +103,7 @@ export default function VolumeScreen() {
       back
       bottomInset={space[4]}
       action={<FeatureMenuButton label="Ambient Volume options" open={menuOpen} onPress={() => setMenuOpen(true)} />}
-      hero={<FeatureHero feature="volume" onGrant={openMicSettings} />}
+      hero={<FeatureHero feature="volume" onGrant={needsWarningPermission ? () => openPermissionSettings(warnings) : openMicSettings} />}
     >
       <Card style={{ gap: space[2] }}>
         <Text variant="caption" tone="secondary">{status}</Text>

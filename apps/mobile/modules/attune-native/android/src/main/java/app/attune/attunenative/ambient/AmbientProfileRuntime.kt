@@ -1,8 +1,16 @@
 package app.attune.attunenative.ambient
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import app.attune.attunenative.AttuneEventHub
+import app.attune.attunenative.focus.FocusRuntime
+import app.attune.attunenative.focus.FocusTimetable
 import java.time.ZoneId
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Pure mapping from a profile target fraction to a concrete ring-stream step, plus write gating. */
 data class VolumeApplyDecision(
@@ -177,9 +185,23 @@ class AmbientProfileRuntime private constructor(
   private var lastTargetVolume: Int? = null
   private var lastAppliedAtMs: Long? = null
   private var ownership: VolumeOwnership = loadOwnership()
+  private val contextQuiet = AndroidAmbientQuiet(context, controller, settingsStore, store)
+  private val contextWorker = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "AttuneAmbientContext").apply { isDaemon = true }
+  }
+  private val contextCheckRunning = AtomicBoolean(false)
+  private val contextGeneration = AtomicLong()
+  @Volatile private var contextResult: String? = null
+  private var nextContextAtMs: Long? = null
 
   /** Resolves the current window, applies it once, and arms the next boundary or bounded retry. Idempotent. */
-  fun reconcile(): Map<String, Any?> = synchronized(LOCK) {
+  fun reconcile(): Map<String, Any?> {
+    val status = reconcileProfiles()
+    if (contextModeActive()) contextWorker.execute { checkContext() }
+    return status
+  }
+
+  private fun reconcileProfiles(): Map<String, Any?> = synchronized(LOCK) {
     val now = clock()
     val profiles = store.read()
     enabledProfileCount = profiles.count { it.enabled }
@@ -237,12 +259,48 @@ class AmbientProfileRuntime private constructor(
   fun status(): Map<String, Any?> = synchronized(LOCK) { statusLocked() }
 
   internal fun onAlarm() {
-    reconcile()
+    reconcileProfiles()
+    // Keep the receiver's goAsync lifetime through the five-second warning.
+    checkContext()
   }
 
   internal fun onClockOrBootChanged() {
     // Elapsed-based alarms and window offsets are invalid after a civil-time or boot change.
+    onAlarm()
+  }
+
+  fun setContextEnabled(enabled: Boolean): Boolean {
+    if (!settingsStore.setContextEnabled(enabled)) return false
+    contextGeneration.incrementAndGet()
+    if (!enabled) contextResult = null
     reconcile()
+    return true
+  }
+
+  private fun hasPermission(permission: String): Boolean =
+    context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+  private fun contextModeActive(): Boolean = settingsStore.contextEnabled() &&
+    (!AmbientRuntime.running || !hasPermission(Manifest.permission.RECORD_AUDIO))
+
+  private fun checkContext() {
+    if (!contextModeActive() || !contextCheckRunning.compareAndSet(false, true)) return
+    try {
+      val generation = contextGeneration.get()
+      val stillEnabled = { contextGeneration.get() == generation && contextModeActive() }
+      val reason = runCatching {
+        if (!stillEnabled()) return@runCatching null
+        if (contextQuiet.hasActiveVolumeProfile()) return@runCatching "scheduled_profile_active"
+        val quiet = contextQuiet.current() ?: return@runCatching "no_matching_context"
+        contextQuiet.decide(quiet, controller.currentRingVolume(), stillEnabled).reason
+      }.getOrDefault("context_check_unavailable")
+      if (stillEnabled() && contextResult != reason) {
+        contextResult = reason
+        AttuneEventHub.publish("onNativeStatusChanged", mapOf("ambientProfilesChanged" to true))
+      }
+    } finally {
+      contextCheckRunning.set(false)
+    }
   }
 
   private fun scheduleNext(
@@ -254,11 +312,24 @@ class AmbientProfileRuntime private constructor(
     val boundary = VolumeProfileResolver.nextBoundary(profiles, now, zone())
     val plan = AmbientProfileScheduling.plan(now, boundary, activeEndAtMs, retryDeferred)
     nextBoundaryAtMs = plan.alarmAtMs
-    armed = if (plan.alarmAtMs == null) {
+    nextContextAtMs = if (settingsStore.contextEnabled()) {
+      val (schedule, anchor) = FocusRuntime.get(context).ambientScheduleAndPlace()
+      val canCheckPlace = anchor != null && (
+        hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ||
+          hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+          (Build.VERSION.SDK_INT >= 33 && hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES))
+        )
+      val nextClass = if (canCheckPlace || settingsStore.allowTimetableOnly()) {
+        FocusTimetable.nextBoundary(schedule, now, false, zone().id)
+      } else null
+      nextAmbientContextCheck(now, true, nextClass, canCheckPlace)
+    } else null
+    val nextCheck = listOfNotNull(plan.alarmAtMs, nextContextAtMs).minOrNull()
+    armed = if (nextCheck == null) {
       platform.cancel()
       false
     } else {
-      platform.schedule(plan.alarmAtMs)
+      platform.schedule(nextCheck)
     }
   }
 
@@ -323,6 +394,9 @@ class AmbientProfileRuntime private constructor(
     "enabledProfileCount" to enabledProfileCount,
     "activeProfileId" to activeProfileId,
     "nextBoundaryAtMs" to nextBoundaryAtMs,
+    "contextModeActive" to contextModeActive(),
+    "contextLastResult" to contextResult.takeIf { contextModeActive() },
+    "nextContextAtMs" to nextContextAtMs,
     "lastResult" to lastResult,
     "lastTargetVolume" to lastTargetVolume,
     "lastAppliedAtMs" to lastAppliedAtMs,

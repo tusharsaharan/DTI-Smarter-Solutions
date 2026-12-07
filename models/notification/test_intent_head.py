@@ -38,9 +38,10 @@ class IntentHeadExportTest(unittest.TestCase):
         self.assertTrue(np.isfinite(weights).all())
         self.assertEqual(np.asarray(self.head["bias"]).shape, (6,))
         supports = np.asarray(self.head["supportVectors"])
-        self.assertEqual(supports.shape, (48, 512))
+        self.assertGreaterEqual(supports.shape[0], 48)
+        self.assertEqual(supports.shape[1], 512)
         self.assertTrue(np.isfinite(supports).all())
-        np.testing.assert_allclose(np.linalg.norm(supports, axis=1), np.ones(48), atol=1e-5)
+        np.testing.assert_allclose(np.linalg.norm(supports, axis=1), np.ones(supports.shape[0]), atol=1e-5)
 
     def test_scenario_families_are_disjoint_and_no_frozen_text_is_training_data(self):
         dataset = json.loads((DIRECTORY / "synthetic_intent_cases.json").read_text(encoding="utf-8"))["cases"]

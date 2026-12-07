@@ -78,7 +78,10 @@ describe('Attune light editorial visual contract', () => {
   });
 
   it('keeps full message content readable inside the inbox', () => {
-    const inbox = readFileSync('src/app/feature/notify.tsx', 'utf8');
+    const inbox =
+      readFileSync('src/app/feature/notify.tsx', 'utf8') +
+      '\n' +
+      readFileSync('src/components/NotifyCards.tsx', 'utf8');
     expect(inbox).toContain('accessibilityState={{ expanded }}');
     expect(inbox).toContain('numberOfLines={expanded ? undefined : 2}');
     expect(inbox).toContain('appDisplayName(n.app)');

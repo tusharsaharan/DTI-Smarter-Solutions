@@ -254,4 +254,19 @@ class CollegeNotificationContextTest {
     val base = NotificationMeaningAnalyzer.analyze(hindi)
     assertEquals(base, CollegeNotificationContext.refine(hindi, base))
   }
+
+  @Test
+  fun interviewAndAppointmentSchedulesAreRecognized() {
+    listOf(
+      "your interview scheduled tomorrow at 4 pm",
+      "IMPORTANT INTERVIEW DETAIL\nyour interview scheduled tomorrow at 4 pm",
+      "Kal interview 4 baje hai",
+      "Placement interview rescheduled to 5 pm tomorrow."
+    ).forEach { text ->
+      val result = refine(text)
+      assertEquals(text, NotificationIntent.TIME_SENSITIVE, result.intent)
+      assertFalse(text, result.abstain)
+      assertTrue(text, result.urgency.timeSensitive)
+    }
+  }
 }

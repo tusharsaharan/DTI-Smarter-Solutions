@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import android.service.notification.StatusBarNotification
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -136,6 +137,10 @@ class NotificationEngineRepostAndActionInstrumentedTest {
     }
     assertTrue("Expected source notification to be cancelled on REPOST_ATTUNE", sourceCancelled)
     val expectedTag = NotificationEngine.TAG_PRIORITY_PREFIX + notifId
+    assertTrue(
+      "Expected Attune priority notification $expectedTag to be active",
+      waitUntil { manager.activeNotifications.any { it.tag == expectedTag } }
+    )
     val posted = manager.activeNotifications.firstOrNull { it.tag == expectedTag }
     assertNotNull("Expected Attune priority notification $expectedTag to be active", posted)
     val entryId = posted!!.notification.extras.getString(NotificationEngine.EXTRA_ENTRY_ID)
@@ -162,17 +167,24 @@ class NotificationEngineRepostAndActionInstrumentedTest {
       )
       notifId = id
 
-      val notImportant = NotificationEngine.serial {
-        engine.feedback(entryId, FeedbackKind.MARKED_NOT_IMPORTANT)
-      }
-      assertNotNull(notImportant)
-      assertEquals("HELD", notImportant!!["verdict"])
-
       val expectedTag = NotificationEngine.TAG_PRIORITY_PREFIX + id
-      assertFalse(
-        "Priority notification should be cancelled after MARKED_NOT_IMPORTANT",
-        manager.activeNotifications.any { it.tag == expectedTag }
+      val posted = manager.activeNotifications.firstOrNull { it.tag == expectedTag }
+      assertNotNull(posted)
+      assertTrue(
+        "Open-original must use direct activity PendingIntent without a receiver trampoline",
+        posted!!.notification.contentIntent.isActivity
       )
+      val notImportantAction = posted.notification.actions?.firstOrNull { it.title == "Not important" }
+      assertNotNull("Expected 'Not important' action on Attune priority notification", notImportantAction)
+      notImportantAction!!.actionIntent.send()
+
+      assertTrue(
+        "Priority notification should be cancelled after firing 'Not important' PendingIntent",
+        waitUntil { manager.activeNotifications.none { it.tag == expectedTag } }
+      )
+      val updatedEntry = NotificationEngine.serial { engine.inboxList(50).firstOrNull { it["id"] == entryId } }
+      assertNotNull(updatedEntry)
+      assertEquals("HELD", updatedEntry!!["verdict"])
     } finally {
       notifId?.let { id -> NotificationEngine.serial { engine.delete(id) } }
       NotificationAdaptationSettings.setEnabled(context, previousEnabled)
@@ -228,13 +240,22 @@ class NotificationEngineRepostAndActionInstrumentedTest {
         markReadActionName = markReadActionName
       )
       createdIds.add(notif1)
-      val replyResult = NotificationEngine.serial { engine.reply(entry1, "On my way") }
-      assertEquals("sent", replyResult)
-      assertTrue("Expected RemoteInput broadcast to receive reply", replyLatch.await(3, TimeUnit.SECONDS))
+      val posted1 = manager.activeNotifications.first { it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + notif1 }
+      val replyAction = posted1.notification.actions?.firstOrNull { it.title == "Reply" }
+      assertNotNull("Expected 'Reply' action on Attune priority notification", replyAction)
+      val remoteInputs = replyAction!!.remoteInputs
+      assertNotNull(remoteInputs)
+      val fillIn = Intent()
+      val replyBundle = Bundle().apply { remoteInputs!!.forEach { putCharSequence(it.resultKey, "On my way") } }
+      RemoteInput.addResultsToIntent(remoteInputs, fillIn, replyBundle)
+      replyAction.actionIntent.send(context, 0, fillIn)
+
+      assertTrue("Expected RemoteInput broadcast via Attune Reply PendingIntent", replyLatch.await(5, TimeUnit.SECONDS))
       assertEquals("On my way", receivedReply)
-      val repliedEntry = NotificationEngine.serial { engine.inboxList(50).firstOrNull { it["id"] == entry1 } }
-      assertEquals("REPLIED", repliedEntry?.get("state"))
-      assertFalse(manager.activeNotifications.any { it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + notif1 })
+      assertTrue(waitUntil {
+        NotificationEngine.serial { engine.inboxList(50).firstOrNull { it["id"] == entry1 }?.get("state") } == "REPLIED"
+      })
+      assertTrue(waitUntil { manager.activeNotifications.none { it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + notif1 } })
 
       val (notif2, entry2) = postPriorityWithActions(
         context, manager, engine,
@@ -244,17 +265,105 @@ class NotificationEngineRepostAndActionInstrumentedTest {
         markReadActionName = markReadActionName
       )
       createdIds.add(notif2)
-      val readResult = NotificationEngine.serial { engine.markRead(entry2) }
-      assertTrue("Expected markRead to succeed", readResult)
-      assertTrue("Expected Mark-as-read broadcast to fire", readLatch.await(3, TimeUnit.SECONDS))
-      val readEntry = NotificationEngine.serial { engine.inboxList(50).firstOrNull { it["id"] == entry2 } }
-      assertEquals("OPENED", readEntry?.get("state"))
-      assertFalse(manager.activeNotifications.any { it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + notif2 })
+      val posted2 = manager.activeNotifications.first { it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + notif2 }
+      val markReadAction = posted2.notification.actions?.firstOrNull { it.title == "Mark as read" }
+      assertNotNull("Expected 'Mark as read' action on Attune priority notification", markReadAction)
+      markReadAction!!.actionIntent.send()
+
+      assertTrue("Expected Mark-as-read broadcast via Attune PendingIntent", readLatch.await(5, TimeUnit.SECONDS))
+      assertTrue(waitUntil {
+        NotificationEngine.serial { engine.inboxList(50).firstOrNull { it["id"] == entry2 }?.get("state") } == "OPENED"
+      })
+      assertTrue(waitUntil { manager.activeNotifications.none { it.tag == NotificationEngine.TAG_PRIORITY_PREFIX + notif2 } })
     } finally {
       runCatching { context.unregisterReceiver(receiver) }
       createdIds.forEach { id -> NotificationEngine.serial { engine.delete(id) } }
       NotificationAdaptationSettings.setEnabled(context, previousEnabled)
       restore()
     }
+  }
+
+  @Test
+  fun lowPriorityPromoIsCancelledToDigestAndAmbiguousMessageIsKeptOriginal() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val restore = grantListenerAndPostPermission(context)
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val previousEnabled = NotificationAdaptationSettings.isEnabled(context)
+    NotificationAdaptationSettings.setEnabled(context, true)
+    AttuneNotificationChannels.ensure(context)
+
+    val engine = NotificationEngine.get(context)
+    val createdIds = mutableListOf<String>()
+    try {
+      val now = System.currentTimeMillis()
+      val me = Person.Builder().setName("Aman").setKey("me-digest").build()
+      val shop = Person.Builder().setName("Shop").setKey("shop-digest").build()
+      val promoNotification = Notification.Builder(context, AttuneNotificationChannels.PRIORITY)
+        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setStyle(
+          Notification.MessagingStyle(me)
+            .setConversationTitle("Deals")
+            .setGroupConversation(false)
+            .addMessage("FLAT 60% OFF flash sale ends tonight, buy now", now, shop)
+        )
+        .build()
+      @Suppress("DEPRECATION")
+      val promoSbn = StatusBarNotification(
+        "com.myntra.android", "com.myntra.android", 9001, "test-promo-${System.nanoTime()}",
+        Process.myUid(), Process.myPid(), 0, promoNotification, Process.myUserHandle(), now
+      )
+      val promoId = stableNotificationId(promoSbn.key)
+      createdIds.add(promoId)
+      var promoCancelled = false
+      NotificationEngine.serial {
+        engine.onPosted(promoSbn, SourceController { key ->
+          promoCancelled = (key == promoSbn.key)
+          promoCancelled
+        })
+      }
+      assertTrue("Expected low-priority promo to be cancelled to digest", promoCancelled)
+      assertTrue(
+        "Expected Attune digest notification to be active",
+        waitUntil { manager.activeNotifications.any { it.tag == NotificationEngine.TAG_DIGEST } }
+      )
+
+      val friend = Person.Builder().setName("Aman").setKey("friend-ambig").build()
+      val ambigNotification = Notification.Builder(context, AttuneNotificationChannels.PRIORITY)
+        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setStyle(
+          Notification.MessagingStyle(me)
+            .setConversationTitle("Friends")
+            .setGroupConversation(false)
+            .addMessage("Where are you?", now + 1, friend)
+        )
+        .build()
+      @Suppress("DEPRECATION")
+      val ambigSbn = StatusBarNotification(
+        "com.whatsapp", "com.whatsapp", 9002, "test-ambig-${System.nanoTime()}",
+        Process.myUid(), Process.myPid(), 0, ambigNotification, Process.myUserHandle(), now + 1
+      )
+      createdIds.add(stableNotificationId(ambigSbn.key))
+      var ambigCancelled = false
+      NotificationEngine.serial {
+        engine.onPosted(ambigSbn, SourceController {
+          ambigCancelled = true
+          true
+        })
+      }
+      assertFalse("Ambiguous message must be kept in original app", ambigCancelled)
+    } finally {
+      createdIds.forEach { id -> NotificationEngine.serial { engine.delete(id) } }
+      NotificationAdaptationSettings.setEnabled(context, previousEnabled)
+      restore()
+    }
+  }
+
+  private fun waitUntil(timeoutMs: Long = 3_000L, condition: () -> Boolean): Boolean {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (System.currentTimeMillis() < deadline) {
+      if (condition()) return true
+      Thread.sleep(50)
+    }
+    return condition()
   }
 }

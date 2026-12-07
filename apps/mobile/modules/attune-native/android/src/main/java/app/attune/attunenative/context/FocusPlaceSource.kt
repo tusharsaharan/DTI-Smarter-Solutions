@@ -14,6 +14,7 @@ import android.os.SystemClock
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.asin
 import kotlin.math.ceil
@@ -55,6 +56,10 @@ internal object FocusPlacePolicy {
 
   fun isFresh(fix: FocusLocationFix, nowElapsedMs: Long): Boolean = fix.usable() &&
     nowElapsedMs - fix.observedElapsedMs in 0..MAX_LOCATION_AGE_MS
+
+  fun betterCaptureFix(previous: FocusLocationFix?, candidate: FocusLocationFix?, nowElapsedMs: Long): FocusLocationFix? =
+    listOfNotNull(previous, candidate).filter { isFresh(it, nowElapsedMs) }
+      .minWithOrNull(compareBy<FocusLocationFix> { it.accuracyMeters }.thenByDescending { it.observedElapsedMs })
 
   fun anchor(fix: FocusLocationFix, wifiFingerprint: String?): FocusPlaceAnchor? {
     if (!fix.usable() || fix.accuracyMeters > MAX_ANCHOR_ACCURACY_METERS) return null
@@ -107,6 +112,7 @@ object FocusPlaceSource {
   @SuppressLint("MissingPermission")
   fun capture(context: Context): FocusPlaceCapture = runCatching {
     if (!locationGranted(context)) return FocusPlaceCapture(null, "focus_place_permission_required")
+    if (!fineLocationGranted(context)) return FocusPlaceCapture(null, "focus_place_precise_required")
     val manager = context.getSystemService(LocationManager::class.java)
       ?: return FocusPlaceCapture(null, "focus_place_fix_unavailable")
     if (!locationEnabled(manager)) return FocusPlaceCapture(null, "focus_place_location_disabled")
@@ -115,8 +121,9 @@ object FocusPlaceSource {
       it.accuracyMeters <= FocusPlacePolicy.MAX_ANCHOR_ACCURACY_METERS } ?: requestFix(context, manager)
     val nowElapsed = SystemClock.elapsedRealtime()
     if (!locationGranted(context)) return FocusPlaceCapture(null, "focus_place_permission_required")
+    if (!fineLocationGranted(context)) return FocusPlaceCapture(null, "focus_place_precise_required")
     if (!locationEnabled(manager)) return FocusPlaceCapture(null, "focus_place_location_disabled")
-    val fresh = (fix ?: cached)?.takeIf { FocusPlacePolicy.isFresh(it, nowElapsed) }
+    val fresh = FocusPlacePolicy.betterCaptureFix(cached, fix, nowElapsed)
       ?: return FocusPlaceCapture(null, "focus_place_fix_unavailable")
     val anchor = FocusPlacePolicy.anchor(fresh, wifiFingerprint(context))
       ?: return FocusPlaceCapture(null, "focus_place_fix_inaccurate")
@@ -144,9 +151,17 @@ object FocusPlaceSource {
     }.getOrElse { SignalEvidence.readFailed(source, "focus_place_read_failed") }
   }
 
+  internal fun currentEvidence(context: Context, anchor: FocusPlaceAnchor?, nowMs: Long): SignalEvidence {
+    val manager = context.getSystemService(LocationManager::class.java)
+    return evidence(context, anchor, locationGranted(context), manager?.let(::locationEnabled) == true, nowMs)
+  }
+
   private fun locationGranted(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-      context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+      fineLocationGranted(context)
+
+  private fun fineLocationGranted(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
   private fun locationEnabled(manager: LocationManager): Boolean = if (Build.VERSION.SDK_INT >= 28) {
     manager.isLocationEnabled
@@ -168,25 +183,39 @@ object FocusPlaceSource {
   @SuppressLint("MissingPermission")
   private fun requestFix(context: Context, manager: LocationManager): FocusLocationFix? {
     if (Build.VERSION.SDK_INT < 30 || Looper.myLooper() == Looper.getMainLooper()) return null
-    val fine = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val fine = fineLocationGranted(context)
     val providers = manager.getProviders(true)
-    val provider = when {
-      "fused" in providers -> "fused"
-      fine && LocationManager.GPS_PROVIDER in providers -> LocationManager.GPS_PROVIDER
-      LocationManager.NETWORK_PROVIDER in providers -> LocationManager.NETWORK_PROVIDER
-      else -> return null
+    val candidates = buildList {
+      if (fine && LocationManager.GPS_PROVIDER in providers) add(LocationManager.GPS_PROVIDER)
+      if ("fused" in providers) add("fused")
+      if (isEmpty() && LocationManager.NETWORK_PROVIDER in providers) add(LocationManager.NETWORK_PROVIDER)
     }
-    val cancel = CancellationSignal()
+    if (candidates.isEmpty()) return null
+    val cancelSignals = candidates.associateWith { CancellationSignal() }
     val ready = CountDownLatch(1)
     val result = AtomicReference<FocusLocationFix?>()
-    return try {
-      manager.getCurrentLocation(provider, cancel, { it.run() }) { location ->
-        result.set(location?.asFix())
-        ready.countDown()
+    val remaining = AtomicInteger(candidates.size)
+    fun complete(candidate: FocusLocationFix?) {
+      val best = result.updateAndGet { previous ->
+        FocusPlacePolicy.betterCaptureFix(previous, candidate, SystemClock.elapsedRealtime())
       }
-      if (ready.await(8, TimeUnit.SECONDS)) result.get() else null
+      if (remaining.decrementAndGet() == 0 ||
+        (best != null && best.accuracyMeters <= FocusPlacePolicy.MAX_ANCHOR_ACCURACY_METERS)
+      ) ready.countDown()
+    }
+    return try {
+      for (provider in candidates) {
+        runCatching {
+          // Give each request its own cancellation signal; Android attaches a listener to each.
+          manager.getCurrentLocation(provider, cancelSignals.getValue(provider), { it.run() }) { location ->
+            complete(location?.asFix())
+          }
+        }.onFailure { complete(null) }
+      }
+      ready.await(12, TimeUnit.SECONDS)
+      result.get()
     } finally {
-      cancel.cancel()
+      cancelSignals.values.forEach(CancellationSignal::cancel)
     }
   }
 

@@ -10,8 +10,8 @@ import java.util.Locale
  */
 object CollegeNotificationContext {
   const val EMAIL_CANCELLATION = "college_email_cancellation_notice"
-  private val shortEmailCancellation = Regex("^(?:class|lecture|lab|viva|exam|practical)\\s+(?:is\\s+)?cancel(?:led|ed)?[.!]?$", RegexOption.IGNORE_CASE)
-  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable)\\b")
+  private val shortEmailCancellation = Regex("^(?:class|lecture|lab|viva|exam|practical|interview|appointment|placement)\\s+(?:is\\s+)?cancel(?:led|ed)?[.!]?$", RegexOption.IGNORE_CASE)
+  private val academic = Regex("\\b(?:exams?|examinations?|vivas?|practicals?|lectures?|classes|class|labs?|attendance|registrations?|submissions?|assignments?|deadlines?|timetable|interviews?|placements?|shortlist(?:ed)?|appointments?|assessments?|counsel(?:l)?ing)\\b")
   private val change = Regex("\\b(?:cancel(?:led|ed)?|reschedul(?:ed|e)|postpon(?:ed|e)|shift(?:ed)?|moved|relocated|chang(?:ed|e)|revised|extended|advanced|preponed|badal|badla|badli)\\b")
   private val cancellation = Regex("\\b(?:cancelled|canceled)\\b|\\bcancel\\s+(?:hai|hoga|hogi|ho\\s+(?:gaya|gayi))\\b")
   private val deadline = Regex("\\b(?:deadline|due|last\\s+(?:date|day)|registration\\s+closes?|submission\\s+closes?)\\b|\\b(?:submit|upload|register|jama)\\b.{0,45}\\b(?:by|before|tak|today|tonight|aaj)\\b")
@@ -32,7 +32,7 @@ object CollegeNotificationContext {
   private val flexible = Regex("\\b(?:whenever|anytime|sometime|flexible|indefinitely|fursat)\\b|\\b(?:no\\s+(?:hurry|rush)|not\\s+urgent|take\\s+your\\s+time|when\\s+you\\s+have\\s+time|jab\\s+time\\s+mile|aaram\\s+se)\\b")
   private val nonAssertion = Regex("\\b(?:tell|ask|check|know|find|discuss|about|regarding|hope|hate|love|fear|worry|studying|prepare|revision)\\b|^(?:is|are|will|does|do|did|when|where|why|can|could|kya|kab|kahan|kaise)\\b")
   private val mixed = Regex("\\b(?:but|however|although|lekin|magar)\\b")
-  private val terseSchedule = Regex("^(?:(?:the|our|my|your|college|university|maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,3}(?:exams?|examinations?|viva|practical|lecture|class|lab)(?:\\s+(?:is|are|will|be|scheduled|for|on|today|tonight|tomorrow|aaj|kal|hai|hoga|hogi|honge))+[.!]?$" )
+  private val terseSchedule = Regex("^(?:(?:the|our|my|your|college|university|maths?|physics|chemistry|biology|english|computer|science|dti)\\s+){0,3}(?:exams?|examinations?|viva|practical|lecture|class|lab|interview|appointment|placement)(?:\\s+(?:is|are|will|be|scheduled|for|on|today|tonight|tomorrow|aaj|kal|hai|hoga|hogi|honge))+[.!]?$" )
 
   // These full-body grammars deliberately exclude 'No class rep has announced ...', broad
   // negation, follow-up clauses and double negatives. Only these may cross a negation-scope guard.

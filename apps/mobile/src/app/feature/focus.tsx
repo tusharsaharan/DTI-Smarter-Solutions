@@ -149,13 +149,14 @@ export default function FocusScreen() {
     setPlaceBusy(true);
     setPlaceMessage(null);
     try {
-      if (save && perms.location !== 'granted') {
-        const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+      const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+      if (save && !await PermissionsAndroid.check(fine)) {
         const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
         const permissions = await PermissionsAndroid.requestMultiple([fine, coarse]);
-        if (permissions[fine] !== PermissionsAndroid.RESULTS.GRANTED && permissions[coarse] !== PermissionsAndroid.RESULTS.GRANTED) {
+        if (permissions[fine] !== PermissionsAndroid.RESULTS.GRANTED) {
           if (permissions[fine] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) await Linking.openSettings();
-          setPlaceMessage(focusReason('focus_place_permission_required'));
+          setPlaceMessage(focusReason(permissions[coarse] === PermissionsAndroid.RESULTS.GRANTED
+            ? 'focus_place_precise_required' : 'focus_place_permission_required'));
           return;
         }
       }

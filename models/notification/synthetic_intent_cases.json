@@ -516,6 +516,70 @@
       "expected": "ACTION_REQUIRED"
     },
     {
+      "id": "train_action_required_email_hr_action_0",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "en",
+      "text": "Offer document review: Please upload your PAN and sign the offer before Friday.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_1",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "en",
+      "text": "Onboarding verification: Kindly confirm your joining date and bank details.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_2",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "en",
+      "text": "Background check pending: Please complete the verification link sent to your inbox.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_3",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "en",
+      "text": "Document verification: Send your degree certificate scan to HR.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_4",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "hinglish",
+      "text": "Offer review: Friday se pehle PAN upload karke sign kar dena.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_5",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "hinglish",
+      "text": "Joining confirmation: Apni joining date aur bank details confirm kar do.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_6",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "hinglish",
+      "text": "Background check: Verification link par apna form complete kar lena.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
+      "id": "train_action_required_email_hr_action_7",
+      "split": "train",
+      "family": "action_required_email_hr_action",
+      "language": "hinglish",
+      "text": "Document check: HR ko apni degree scan bhej dena.",
+      "expected": "ACTION_REQUIRED"
+    },
+    {
       "id": "train_safety_critical_active_medical_0",
       "split": "train",
       "family": "safety_critical_active_medical",
@@ -1540,6 +1604,134 @@
       "expected": "TIME_SENSITIVE"
     },
     {
+      "id": "train_time_sensitive_email_interview_schedule_0",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "en",
+      "text": "Interview invitation: Your technical interview is scheduled tomorrow at 4 pm.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_1",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "en",
+      "text": "Placement shortlist: Your interview slot is confirmed for today at 3 pm.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_2",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "en",
+      "text": "Campus drive update: Reporting time for the interview is tomorrow at 10 am.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_3",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "en",
+      "text": "Final round notice: Please join the panel interview tomorrow at 2 pm.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_4",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "hinglish",
+      "text": "Interview schedule: Kal chaar baje tumhara technical interview scheduled hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_5",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "hinglish",
+      "text": "Placement update: Aaj teen baje tumhara interview slot confirm hua hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_6",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "hinglish",
+      "text": "Campus interview: Kal subah das baje interview ke liye report karna hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_email_interview_schedule_7",
+      "split": "train",
+      "family": "time_sensitive_email_interview_schedule",
+      "language": "hinglish",
+      "text": "Final round: Kal do baje panel interview join karna hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_0",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "en",
+      "text": "Verification code 482910 expires in five minutes.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_1",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "en",
+      "text": "Your login OTP is valid for the next three minutes only.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_2",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "en",
+      "text": "Authorize the card transaction within two minutes before it times out.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_3",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "en",
+      "text": "Security alert: confirm this login attempt right now.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_4",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "hinglish",
+      "text": "Verification code paanch minute mein expire ho jayega.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_5",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "hinglish",
+      "text": "Login OTP sirf teen minute tak valid hai.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_6",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "hinglish",
+      "text": "Card payment do minute mein confirm karo warna expire hoga.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
+      "id": "train_time_sensitive_bank_otp_expiry_7",
+      "split": "train",
+      "family": "time_sensitive_bank_otp_expiry",
+      "language": "hinglish",
+      "text": "Security alert: yeh login attempt abhi confirm karo.",
+      "expected": "TIME_SENSITIVE"
+    },
+    {
       "id": "train_cancelled_or_resolved_cancelled_event_0",
       "split": "train",
       "family": "cancelled_or_resolved_cancelled_event",
@@ -2049,6 +2241,70 @@
       "family": "cancelled_or_resolved_false_alarm",
       "language": "hinglish",
       "text": "Emergency alert galti se bheja tha, kuch nahi karna.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_0",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "en",
+      "text": "Interview update: Tomorrow's interview has been postponed until next week.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_1",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "en",
+      "text": "Placement notice: Today's interview round is cancelled; wait for a new date.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_2",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "en",
+      "text": "Hiring team update: Your interview slot was cancelled by the panel.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_3",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "en",
+      "text": "Schedule change: No interview today; HR will share next month's calendar.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_4",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "hinglish",
+      "text": "Interview update: Kal ka interview agle hafte tak postpone ho gaya.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_5",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "hinglish",
+      "text": "Placement notice: Aaj ka interview cancel hai, nayi date ka wait karo.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_6",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "hinglish",
+      "text": "Hiring update: Panel ne aaj ka interview slot cancel kar diya.",
+      "expected": "CANCELLED_OR_RESOLVED"
+    },
+    {
+      "id": "train_cancelled_or_resolved_interview_postponed_7",
+      "split": "train",
+      "family": "cancelled_or_resolved_interview_postponed",
+      "language": "hinglish",
+      "text": "Schedule update: Aaj koi interview nahi hai, HR nayi date degi.",
       "expected": "CANCELLED_OR_RESOLVED"
     },
     {
@@ -2564,6 +2820,70 @@
       "expected": "INFORMATIONAL"
     },
     {
+      "id": "train_informational_interview_past_fyi_0",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "en",
+      "text": "Interview recap: Thanks for attending yesterday's interview with our team.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_1",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "en",
+      "text": "Application status: We received your resume last week and will keep it on file.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_2",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "en",
+      "text": "Newsletter digest: Here is your weekly summary of industry articles.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_3",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "en",
+      "text": "Calendar summary: You had three completed meetings yesterday.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_4",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "hinglish",
+      "text": "Interview recap: Kal ke interview mein aane ke liye thanks.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_5",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "hinglish",
+      "text": "Application update: Pichle hafte tumhara resume mil gaya tha.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_6",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "hinglish",
+      "text": "Weekly digest: Is hafte ke articles ka summary bhej rahe hain.",
+      "expected": "INFORMATIONAL"
+    },
+    {
+      "id": "train_informational_interview_past_fyi_7",
+      "split": "train",
+      "family": "informational_interview_past_fyi",
+      "language": "hinglish",
+      "text": "Calendar recap: Kal tumhari teen meetings complete hui thin.",
+      "expected": "INFORMATIONAL"
+    },
+    {
       "id": "train_promotion_retail_sale_0",
       "split": "train",
       "family": "promotion_retail_sale",
@@ -3073,6 +3393,70 @@
       "family": "promotion_service_ad",
       "language": "hinglish",
       "text": "Salon package book karo, pehli appointment par bachat.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_0",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "en",
+      "text": "IMPORTANT pre-approved loan offer: Apply today for zero processing fee on personal loans.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_1",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "en",
+      "text": "Special credit card reward: Upgrade now to earn bonus cashback on shopping.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_2",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "en",
+      "text": "Exclusive investment deal: Open a savings account today and claim a gift voucher.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_3",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "en",
+      "text": "Limited period EMI offer: Shop electronics with zero down payment this weekend.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_4",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "hinglish",
+      "text": "Pre-approved loan offer: Zero processing fee ke saath personal loan abhi apply karo.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_5",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "hinglish",
+      "text": "Credit card offer: Upgrade karke shopping par bonus cashback pao.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_6",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "hinglish",
+      "text": "Special savings deal: Aaj account kholo aur gift voucher claim karo.",
+      "expected": "PROMOTION"
+    },
+    {
+      "id": "train_promotion_bank_promo_email_7",
+      "split": "train",
+      "family": "promotion_bank_promo_email",
+      "language": "hinglish",
+      "text": "EMI offer: Iss weekend zero down payment par electronics kharido.",
       "expected": "PROMOTION"
     },
     {

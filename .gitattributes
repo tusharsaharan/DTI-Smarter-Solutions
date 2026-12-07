@@ -3,6 +3,9 @@
 *.jpg binary
 *.ttf binary
 *.tflite binary
+*.wmlm binary
+*.so binary
+*.pdf binary
 *.onnx filter=lfs diff=lfs merge=lfs -text
 
 # Preserve checksum-bound model assets and frozen evaluation fixtures byte-for-byte.
