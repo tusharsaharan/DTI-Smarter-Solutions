@@ -314,4 +314,98 @@ class NotificationRankingTest {
     assertEquals(NotificationAdaptationAction.IGNORE_SELF, self.action)
     assertEquals(NotificationAdaptationAction.KEEP_ORIGINAL, ongoing.action)
   }
+
+  @Test
+  fun scorePrecedenceOrderHandlesCollidingRulesContextAndFloors() {
+    val scorer = NotificationScorer()
+    val emergencyText = "Lab closed immediately due to fire alarm, evacuate now"
+    val emergencyMeaning = CollegeNotificationContext.refine(
+      emergencyText,
+      NotificationMeaningAnalyzer.analyze(emergencyText)
+    )
+    // Quiet rule + suppressing busy context still cannot push SAFETY_CRITICAL below floor 90.
+    val safetyUnderQuietAndBusy = scorer.scoreGuarded(
+      emergencyMeaning,
+      emergencyText,
+      SenderTier.UNKNOWN,
+      PersonalSignal.NONE,
+      ChatRule.QUIET,
+      SourceAppCategory.OTHER,
+      NotificationContextSignal(calendarBusy = true)
+    )
+    assertEquals(90, safetyUnderQuietAndBusy.points)
+
+    // Strong TIME_SENSITIVE overrides ChatRule.QUIET and skips the -10 busy penalty, respecting floor 65.
+    val deadlineText = "Tomorrow's viva moved to Room 205 at 2pm"
+    val deadlineMeaning = CollegeNotificationContext.refine(
+      deadlineText,
+      NotificationMeaningAnalyzer.analyze(deadlineText)
+    )
+    val deadlineUnderQuietAndBusy = scorer.scoreGuarded(
+      deadlineMeaning,
+      deadlineText,
+      SenderTier.UNKNOWN,
+      PersonalSignal(-20, 1.0, "negative", "Usually skipped"),
+      ChatRule.QUIET,
+      SourceAppCategory.OTHER,
+      NotificationContextSignal(calendarBusy = true)
+    )
+    assertTrue(
+      "Strong time-sensitive must bypass QUIET ceiling and busy penalty, got ${deadlineUnderQuietAndBusy.points}",
+      deadlineUnderQuietAndBusy.points >= 65
+    )
+
+    // Moderate ACTION_REQUIRED without strong urgency: QUIET caps at 20, suppressing context adjusts to 10,
+    // and withGuardedFloor applies floor 42 LAST (max(42, adjusted)) so busy never pushes it into digest.
+    val moderateText = "Please fill the feedback form when free"
+    val moderateMeaning = NotificationMeaningEvidence(
+      intent = NotificationIntent.ACTION_REQUIRED,
+      urgency = UrgencySignals(),
+      confidence = 0.7f,
+      abstain = false,
+      reasonCodes = listOf("action_required"),
+      source = "fused"
+    )
+    val quietModerateClear = scorer.scoreGuarded(
+      moderateMeaning,
+      moderateText,
+      SenderTier.UNKNOWN,
+      PersonalSignal.NONE,
+      ChatRule.QUIET,
+      SourceAppCategory.OTHER,
+      NotificationContextSignal(calendarBusy = false)
+    )
+    assertEquals("QUIET + floor 42 + 0 adjustment should settle at 42", 42, quietModerateClear.points)
+
+    val quietModerateBusy = scorer.scoreGuarded(
+      moderateMeaning,
+      moderateText,
+      SenderTier.UNKNOWN,
+      PersonalSignal.NONE,
+      ChatRule.QUIET,
+      SourceAppCategory.OTHER,
+      NotificationContextSignal(calendarBusy = true)
+    )
+    assertEquals("Floor 42 is applied after -10 suppressing context adjustment", 42, quietModerateBusy.points)
+
+    // ALWAYS_PRIORITY floors base score at 90; suppressing busy context without strong signal subtracts 10 -> 80.
+    val casualMeaning = NotificationMeaningEvidence(
+      intent = NotificationIntent.INFORMATIONAL,
+      urgency = UrgencySignals(),
+      confidence = 0.6f,
+      abstain = false,
+      reasonCodes = emptyList(),
+      source = "fused"
+    )
+    val alwaysPriorityBusy = scorer.scoreGuarded(
+      casualMeaning,
+      "Hey check this meme",
+      SenderTier.UNKNOWN,
+      PersonalSignal.NONE,
+      ChatRule.ALWAYS_PRIORITY,
+      SourceAppCategory.MESSAGING,
+      NotificationContextSignal(calendarBusy = true)
+    )
+    assertEquals(80, alwaysPriorityBusy.points)
+  }
 }

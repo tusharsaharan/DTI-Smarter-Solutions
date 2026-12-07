@@ -18,22 +18,6 @@ class HinglishTokenLearner(private val maxTokens: Int = 2_000) {
   private val counts = linkedMapOf<String, Int>()
   private val phrases = linkedMapOf<String, Int>()
 
-  init {
-    listOf(
-      "nahi", "nhi", "nai", "achha", "acha", "mujhe", "muje", "kya", "kia",
-      "hain", "hai", "jaana", "jana", "karna", "batao", "kaise", "kyun",
-      "ghar", "aaj", "kal", "par", "mein", "se", "aur", "ko", "nahi"
-    ).forEachIndexed { index, token -> counts.putIfAbsent(token, 1 + index / 10) }
-    mapOf(
-      "mujhe ghar" to 3,
-      "ghar jaana" to 3,
-      "ghar jana" to 3,
-      "kya hai" to 3,
-      "kal kya" to 2,
-      "kaise hain" to 2
-    ).forEach { (phrase, count) -> phrases[phrase] = count }
-  }
-
   @Synchronized
   fun learn(text: CharSequence) {
     text.toString().split(Regex("[^\\p{L}\\p{N}_']+")).asSequence()
@@ -109,8 +93,12 @@ class HinglishTokenLearner(private val maxTokens: Int = 2_000) {
   fun snapshot(): Map<String, Int> = counts.toMap()
 
   @Synchronized
+  fun tokenCount(): Int = counts.size
+
+  @Synchronized
   fun restore(values: Map<String, Int>) {
     counts.clear()
+    phrases.clear()
     values.forEach { (token, count) ->
       if (token.length in 2..64 && count > 0) counts[token] = count
     }
@@ -158,8 +146,10 @@ class EncryptedTokenLearnerStore(context: Context) {
   private val file = File(context.filesDir, "attune_keyboard_tokens.bin")
   private val alias = "attune_keyboard_tokens"
 
-  fun load(learner: HinglishTokenLearner) {
-    if (!file.exists()) return
+  fun currentRevision(): Long = revision
+
+  fun load(learner: HinglishTokenLearner): Unit = synchronized(fileLock) {
+    if (!file.exists()) return@synchronized
     runCatching {
       val bytes = file.readBytes()
       val ivLength = ByteBuffer.wrap(bytes).int
@@ -180,9 +170,11 @@ class EncryptedTokenLearnerStore(context: Context) {
       // Delete only the unreadable local blob; no typed text is recoverable or exported.
       clear()
     }
+    Unit
   }
 
-  fun save(learner: HinglishTokenLearner) {
+  fun save(learner: HinglishTokenLearner, expectedRevision: Long = currentRevision()) = synchronized(fileLock) {
+    if (revision != expectedRevision) return@synchronized
     runCatching {
       val plain = learner.snapshot().entries.joinToString("\n") { "${it.key}\t${it.value}" }.toByteArray()
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -196,11 +188,13 @@ class EncryptedTokenLearnerStore(context: Context) {
         put(encrypted)
       }.array())
     }
+    Unit
   }
 
-  fun clear(): Boolean = runCatching {
-    !file.exists() || file.delete()
-  }.getOrDefault(false)
+  fun clear(): Boolean = synchronized(fileLock) {
+    revision++
+    runCatching { !file.exists() || file.delete() }.getOrDefault(false)
+  }
 
   private fun key(): SecretKey {
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -214,5 +208,10 @@ class EncryptedTokenLearnerStore(context: Context) {
         .build()
     )
     return generator.generateKey()
+  }
+
+  private companion object {
+    val fileLock = Any()
+    @Volatile var revision = 0L
   }
 }

@@ -12,7 +12,7 @@ import { readContextEvidence } from '../../modules/attune-native/contextEvidence
 import { getState, setState } from './store';
 import { normalizeEnvironment, normalizeRingVolume } from './nativeContract';
 import { applyRankedEvent, mapHealth, mapPerson, mergeNotifications } from './notifyMapping';
-import { expireAttentionLive, mapAttentionHistory, mapAttentionLive } from './attentionContract';
+import { expireAttentionLive, mapAttentionHistory, mapAttentionLive, withAttentionDisplayGrace } from './attentionContract';
 import { restoreAttentionSensing } from './attentionActions';
 import { mapFocusStatus } from './focusContract';
 import type {
@@ -126,7 +126,9 @@ export function deriveFeatureStatuses(
   enabled: Record<FeatureKey, boolean>,
 ): Record<FeatureKey, FeatureStatus> {
   const connected = asBoolean(snapshot.notificationListenerConnected) === true;
-  const notifyHealth = mapHealth(asMap(snapshot.notificationHealth) as unknown as NativeNotificationHealth);
+  const nativeNotifyHealth = asMap(snapshot.notificationHealth);
+  const notifyHealth = mapHealth(nativeNotifyHealth as unknown as NativeNotificationHealth);
+  const notifyEnabled = asBoolean(nativeNotifyHealth.adaptationEnabled) ?? enabled.notify;
   const priorityBlocked = notifyHealth?.issues.includes('priority_channel_blocked') ?? false;
   const appNotificationsBlocked = notifyHealth?.issues.includes('app_notifications_blocked') ?? false;
   const ambient = asMap(snapshot.ambient);
@@ -144,8 +146,8 @@ export function deriveFeatureStatuses(
   return {
     notify: {
       key: 'notify',
-      enabled: enabled.notify,
-      mode: nativeMode(enabled.notify, notifyReady && !priorityBlocked && !appNotificationsBlocked &&
+      enabled: notifyEnabled,
+      mode: nativeMode(notifyEnabled, notifyReady && !priorityBlocked && !appNotificationsBlocked &&
         asMap(snapshot.notificationSemantics).state === 'ready', notifyReady),
       headline: !notifyAccessReady
         ? 'Notification access is required'
@@ -292,18 +294,7 @@ function applyNativeState(
   applyAttentionSnapshot = true,
   applyInboxSnapshot = true,
 ) {
-  const ambientMap = asMap(snapshot.ambient);
-  const latestAmbient = asNumber(ambientMap.lastDb) === undefined
-    ? null
-    : {
-        at: Date.now(),
-        db: asNumber(ambientMap.lastDb) ?? 0,
-        environment: normalizeEnvironment(ambientMap.environment),
-        ringVolume: normalizeRingVolume(ambientMap.ringVolume),
-        source: asString(ambientMap.source),
-        confidence: asNumber(ambientMap.confidence) ?? null,
-        reason: asString(ambientMap.lastReason),
-      };
+  const latestAmbient = mapAmbientSample(asMap(asMap(snapshot.ambient).lastSample) as AmbientSampleEvent);
   setState((state) => {
     const permissions = mapPermissionTruth(snapshot, state.permissions);
     const focus = mapFocusStatus(snapshot.focus);
@@ -367,12 +358,11 @@ function applyNativeState(
       focus,
       focusLog: dndHistory === null ? state.focusLog : mapFocusEvents(dndHistory),
       attention: attentionHistory === null ? state.attention : mapAttentionHistory(attentionHistory),
-      attentionLive: !enabled.attention ? null : applyAttentionSnapshot ? mapAttentionLive(asMap(snapshot.attention)) : state.attentionLive,
-      volume: nativeAmbient.length > 0
-        ? nativeAmbient.reduce(appendVolumeSample, state.volume)
-        : latestAmbient
-          ? appendVolumeSample(state.volume, latestAmbient)
-          : state.volume,
+      attentionLive: !enabled.attention ? null : applyAttentionSnapshot
+        ? withAttentionDisplayGrace(mapAttentionLive(asMap(snapshot.attention)), state.attentionLive)
+        : state.attentionLive,
+      volume: [...nativeAmbient, ...(latestAmbient ? [latestAmbient] : [])]
+        .reduce(appendVolumeSample, state.volume),
     };
   });
 }
@@ -412,7 +402,9 @@ export function startNativeHydration(): () => void {
   const armAttentionExpiry = () => {
     if (attentionExpiry !== undefined) clearTimeout(attentionExpiry);
     const current = getState().attentionLive;
-    const deadlines = [current?.validUntilMs, current?.motionValidUntilMs].filter((value): value is number => value !== undefined);
+    const deadlines = [current?.validUntilMs, current?.motionValidUntilMs, current?.lookingGraceUntilMs,
+      current?.motionEstimate?.validUntilMs]
+      .filter((value): value is number => value !== undefined);
     if (deadlines.length === 0 || disposed) return;
     const deadline = Math.min(...deadlines);
     attentionExpiry = setTimeout(() => {
@@ -516,7 +508,7 @@ export function startNativeHydration(): () => void {
     if (!getState().features.attention.enabled) return;
     const live: AttentionLiveStatus = mapAttentionLive(event);
     setState((state) => ({
-      attentionLive: live,
+      attentionLive: withAttentionDisplayGrace(live, state.attentionLive),
       features: { ...state.features, attention: deriveAttentionStatus({
         camera: { running: event.source === 'camera' }, attentionSensors: event.sensorStatus,
       }, state.permissions, state.features.attention.enabled, live) },

@@ -11,9 +11,8 @@ enum class InboxVerdict { PRIORITY, HELD }
 enum class InboxState { ACTIVE, OPENED, REPLIED, DISMISSED, READ_ELSEWHERE }
 
 /**
- * One message (or one update of a non-chat notification) that Attune took out of the shade.
- * Because Attune removed the source notification, this entry is the user's only copy, so it is
- * persisted - encrypted - until it is opened, deleted, or 7 days old.
+ * One message from a ranked Android notification. Routed alerts may be the user's only copy.
+ * The store encrypts both routed messages and previews whose source alert is still visible.
  */
 data class InboxEntry(
   val id: String,
@@ -37,7 +36,8 @@ data class InboxEntry(
   val senderKey: String?,
   val conversationKey: String?,
   val signature: String,
-  val updatedAtMs: Long
+  val updatedAtMs: Long,
+  val sourceRetained: Boolean = false
 ) {
   val isActive: Boolean get() = state == InboxState.ACTIVE
 
@@ -136,6 +136,17 @@ class NotificationInboxStore(
   }
 
   fun setState(id: String, state: InboxState): InboxEntry? = update(id) { it.copy(state = state, updatedAtMs = nowMs()) }
+
+  fun reconcileRetainedSources(sampledAt: Long, sourceActive: (String) -> Boolean): Boolean = synchronized(lock) {
+    val current = readAll() ?: return@synchronized false
+    val now = nowMs()
+    val next = current.map { entry ->
+      if (entry.sourceRetained && entry.isActive && entry.postedAtMs <= sampledAt && !sourceActive(entry.notificationId)) {
+        entry.copy(state = InboxState.READ_ELSEWHERE, updatedAtMs = now)
+      } else entry
+    }
+    next != current && writeAll(next)
+  }
 
   fun setStateForNotification(notificationId: String, from: Set<InboxState>, to: InboxState): List<InboxEntry> =
     synchronized(lock) {

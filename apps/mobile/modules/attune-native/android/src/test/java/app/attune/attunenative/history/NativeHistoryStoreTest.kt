@@ -1,6 +1,7 @@
 package app.attune.attunenative.history
 
 import app.attune.attunenative.notification.ExplanationLine
+import app.attune.attunenative.notification.NotificationAdaptationAction
 import app.attune.attunenative.notification.NotificationRecord
 import app.attune.attunenative.notification.NotificationScorer
 import app.attune.attunenative.notification.SenderTier
@@ -14,6 +15,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeHistoryStoreTest {
+  @Test
+  fun androidSnapshotMovesOnlyMissingOriginalsToHistory() {
+    val file = tempFile()
+    try {
+      val store = NativeHistoryStore(file, nowMs = { 100_000L })
+      store.upsertNotification(notification("visible", 10L))
+      store.upsertNotification(notification("missing", 20L))
+      store.upsertNotification(notification("newer", 50L))
+      store.upsertNotification(notification("held", 30L).copy(
+        adaptation = NotificationAdaptationAction.CANCEL_TO_DIGEST,
+      ))
+
+      assertTrue(store.reconcileOriginalNotifications(setOf("visible"), 40L))
+      assertEquals(listOf("missing"), store.notificationRecords().filter { it.sourceRemoved }.map { it.id })
+      assertFalse(store.reconcileOriginalNotifications(setOf("visible"), 40L))
+      assertTrue(store.deleteNotification("missing"))
+      assertNull(store.findNotification("missing"))
+    } finally { deleteTree(file) }
+  }
+
   @Test
   fun clearingAttentionInvalidatesBufferedSamplesAcrossStoreInstances() {
     val file = tempFile()

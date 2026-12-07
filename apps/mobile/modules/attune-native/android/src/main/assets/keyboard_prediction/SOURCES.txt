@@ -1,0 +1,16 @@
+WM Keyboard Roman Hinglish prediction
+
+Model: hi_rom_context.wmlm, 6,590,836 bytes
+SHA-256: 1cfcda6b800a240f0a34db12dc1eb3f2a1e99c3fc8799f2daef21e75246b85c8
+Model card and MIT weights: https://huggingface.co/wasi-master/wmkeyboard-context-models
+Training sources credited by the publisher include MADLAD-400 (hi_Latn),
+Tatoeba English, and the Leipzig Corpora Collection (English news 2023 300K).
+The publisher credits Dakshina (CC BY-SA 4.0) as one source of its Hinglish
+word list. Attune ships the vocabulary inside the model, without a separate word list.
+
+Android runtime: libwm_engine_jni.so from WM Keyboard v0.6.8.
+Source and license: https://github.com/wasi-master/wmkeyboard/tree/v0.6.8
+ARM64 upstream release archive: wmkeyboard-0.6.8-vc492-fdroid-en.apk
+Archive SHA-256: a3e52327dc0620b91c251d63cae355c8d3c224699d9ecd08af72ea19ef43e858
+ARM64 library SHA-256: c0d8526f1df507410ccdde808ed8024613444d1b8cbb87d86d373b013427f622
+Releases: https://github.com/wasi-master/wmkeyboard/releases/tag/v0.6.8

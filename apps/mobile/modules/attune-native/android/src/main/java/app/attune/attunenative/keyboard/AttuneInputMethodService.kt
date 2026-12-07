@@ -8,6 +8,11 @@ import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
+import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.WindowInsets
@@ -18,6 +23,9 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
+
+private const val SUGGESTION_LIMIT = 6
 
 object KeyboardRuntime {
   @Volatile var selected: Boolean = false
@@ -42,25 +50,43 @@ class AttuneInputMethodService : InputMethodService() {
   private var keyboardLayout: KeyboardLayout? = null
   private var hidingOnBack = false
   private val pendingToken = StringBuilder()
-  private val pendingPhrase = StringBuilder()
+  private var previousToken = ""
   private lateinit var metricsStore: KeyboardMetricsStore
+  private val predictionThread = HandlerThread("AttuneHinglish", Process.THREAD_PRIORITY_BACKGROUND)
+  private val persistenceThread = HandlerThread("AttuneKeyboardStore", Process.THREAD_PRIORITY_BACKGROUND)
+  private lateinit var predictionHandler: Handler
+  private lateinit var persistenceHandler: Handler
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private var predictionRequest = 0L
+  private var pendingPrediction: Runnable? = null
+  private var pendingSave: Runnable? = null
+  private var typedKeystrokes = 0
+  private var shownSuggestions = 0
+  // Accessed only on predictionThread.
+  private var predictor: HinglishPredictor? = null
+  private var predictorUnavailable = false
 
   override fun onCreate() {
     super.onCreate()
+    predictionThread.start()
+    predictionHandler = Handler(predictionThread.looper)
+    persistenceThread.start()
+    persistenceHandler = Handler(persistenceThread.looper)
     setBackDisposition(BACK_DISPOSITION_DEFAULT)
     store = EncryptedTokenLearnerStore(this)
     metricsStore = KeyboardMetricsStore(this)
     KeyboardRuntime.clearRequested = false
     store.load(learner)
     KeyboardRuntime.selected = true
-    KeyboardRuntime.learnedTokenCount = learner.snapshot().size
+    KeyboardRuntime.learnedTokenCount = learner.tokenCount()
     syncKeyboardRuntimeMetrics()
   }
 
   override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
     super.onStartInput(attribute, restarting)
+    resetPrediction()
     pendingToken.clear()
-    pendingPhrase.clear()
+    previousToken = ""
     currentEditorInfo = attribute
     learningAllowed = SecureEditorPolicy.allowsLearning(attribute)
     KeyboardRuntime.learningAllowed = learningAllowed
@@ -74,9 +100,33 @@ class AttuneInputMethodService : InputMethodService() {
   override fun onFinishInput() {
     super.onFinishInput()
     learnPendingToken()
-    pendingPhrase.clear()
+    flushTypingMetrics()
+    pendingSave?.let { save ->
+      persistenceHandler.removeCallbacks(save)
+      persistenceHandler.post(save)
+    }
+    previousToken = ""
     learningAllowed = false
+    currentEditorInfo = null
+    resetPrediction()
     KeyboardRuntime.learningAllowed = false
+  }
+
+  override fun onFinishInputView(finishingInput: Boolean) {
+    resetPrediction()
+    clearPendingLearning()
+    flushTypingMetrics()
+    super.onFinishInputView(finishingInput)
+  }
+
+  override fun onUpdateSelection(
+    oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
+    candidatesStart: Int, candidatesEnd: Int
+  ) {
+    super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+    if (isInputViewShown && (oldSelStart != newSelStart || oldSelEnd != newSelEnd)) {
+      keyboardLayout?.selectionChanged(newSelStart, newSelEnd)
+    }
   }
 
   override fun onEvaluateInputViewShown(): Boolean = true
@@ -104,65 +154,135 @@ class AttuneInputMethodService : InputMethodService() {
     keyboardLayout = layout
     layout.bind(
       { currentInputConnectionSafely() },
-      { beforeCursor, prefix -> learner.contextualSuggestions(beforeCursor, prefix, 3) },
+      ::requestSuggestions,
       { currentEditorInfo },
-      { count -> if (::metricsStore.isInitialized) metricsStore.recordSuggestionsDisplayed(count) }
+      { count -> shownSuggestions += count }
     ) { text ->
+      clearPendingLearning()
       if (learningAllowed) {
         if (text.any { it.isWhitespace() }) {
           if (text.trim().isNotEmpty()) {
+            val accepted = text.trim()
+            pendingToken.clear().append(accepted)
             metricsStore.recordSuggestionAccepted()
             metricsStore.recordLanguage(text)
           } else {
             metricsStore.recordWordTyped()
-            metricsStore.recordLanguage(pendingPhrase.toString())
+            metricsStore.recordLanguage("$previousToken $pendingToken")
           }
           learnPendingToken()
+          flushTypingMetrics()
         } else {
-          pendingToken.append(text)
-          pendingPhrase.append(text)
-          metricsStore.recordKeyCommit(text)
+          if (text.all { it.isLetterOrDigit() || it == '\'' }) {
+            pendingToken.append(text)
+          } else {
+            learnPendingToken()
+            if (text in listOf(".", "!", "?")) previousToken = ""
+          }
+          typedKeystrokes += text.length
         }
       }
     }
   }
 
   override fun onDestroy() {
+    resetPrediction()
+    predictionHandler.post {
+      runCatching { predictor?.close() }
+      predictionThread.quitSafely()
+    }
     learnPendingToken()
-    pendingPhrase.clear()
-    if (::store.isInitialized) store.save(learner)
+    previousToken = ""
+    flushTypingMetrics()
+    pendingSave?.let { save ->
+      persistenceHandler.removeCallbacks(save)
+      persistenceHandler.post(save)
+    }
+    persistenceThread.quitSafely()
     KeyboardRuntime.selected = false
     super.onDestroy()
+  }
+
+  private fun resetPrediction() {
+    predictionRequest++
+    keyboardLayout?.clearSuggestions()
+    pendingPrediction?.let(predictionHandler::removeCallbacks)
+    pendingPrediction = null
+    predictionHandler.post { runCatching { predictor?.clearContext() } }
+  }
+
+  private fun requestSuggestions(beforeCursor: String, prefix: String, show: (List<String>) -> Unit) {
+    val request = ++predictionRequest
+    pendingPrediction?.let(predictionHandler::removeCallbacks)
+    val task = Runnable {
+      val context = HinglishContext.from(beforeCursor, prefix)
+      val predictions = if (predictorUnavailable) emptyList() else runCatching {
+        val engine = predictor ?: HinglishPredictor.open(this).also { predictor = it }
+        engine.suggestions(context, SUGGESTION_LIMIT)
+      }.getOrElse {
+        predictorUnavailable = true
+        android.util.Log.w("AttuneHinglish", "Offline prediction runtime unavailable")
+        emptyList()
+      }
+      val personal = when {
+        prefix.isNotEmpty() -> learner.suggestions(prefix, SUGGESTION_LIMIT)
+        context.words.isNotEmpty() -> learner.contextualSuggestions(context.words.joinToString(" "), "", SUGGESTION_LIMIT)
+        else -> emptyList()
+      }.map { it.token }
+      val results = (predictions + personal).distinct().take(SUGGESTION_LIMIT)
+      mainHandler.post {
+        if (request == predictionRequest && SecureEditorPolicy.allowsLearning(currentEditorInfo)) show(results)
+      }
+    }
+    pendingPrediction = task
+    predictionHandler.post(task)
   }
 
   private fun currentInputConnectionSafely(): InputConnection? =
     runCatching { currentInputConnection }.getOrNull()
 
-  private fun learnPendingToken() {
+  private fun clearPendingLearning() {
     if (KeyboardRuntime.clearRequested) {
+      pendingSave?.let(persistenceHandler::removeCallbacks)
+      pendingSave = null
       learner.restore(emptyMap())
       pendingToken.clear()
-      pendingPhrase.clear()
-      store.clear()
-      if (::metricsStore.isInitialized) metricsStore.clear()
+      previousToken = ""
+      typedKeystrokes = 0
+      shownSuggestions = 0
       KeyboardRuntime.clearRequested = false
       KeyboardRuntime.learnedTokenCount = 0
       syncKeyboardRuntimeMetrics()
-      return
     }
+  }
+
+  private fun learnPendingToken() {
+    val revision = store.currentRevision()
+    clearPendingLearning()
     if (!learningAllowed || pendingToken.isEmpty()) return
     val committed = pendingToken.toString()
     learner.learn(committed)
-    learner.learnPhrase(pendingPhrase.toString())
+    if (previousToken.isNotEmpty()) learner.learnPhrase("$previousToken $committed")
+    previousToken = committed
     pendingToken.clear()
-    store.save(learner)
-    KeyboardRuntime.learnedTokenCount = learner.snapshot().size
+    pendingSave?.let(persistenceHandler::removeCallbacks)
+    val save = Runnable { store.save(learner, revision) }
+    pendingSave = save
+    persistenceHandler.postDelayed(save, 350L)
+    KeyboardRuntime.learnedTokenCount = learner.tokenCount()
+  }
+
+  private fun flushTypingMetrics() {
+    if (!::metricsStore.isInitialized) return
+    metricsStore.recordTyping(typedKeystrokes, shownSuggestions)
+    typedKeystrokes = 0
+    shownSuggestions = 0
     syncKeyboardRuntimeMetrics()
   }
 
   private fun syncKeyboardRuntimeMetrics() {
     if (!::metricsStore.isInitialized) return
-    val metrics = metricsStore.read(learner.snapshot().size)
+    val metrics = metricsStore.read(learner.tokenCount())
     KeyboardRuntime.wordsTyped = metrics.wordsTyped
     KeyboardRuntime.suggestionsDisplayed = metrics.suggestionsDisplayed
     KeyboardRuntime.suggestionsAccepted = metrics.suggestionsAccepted
@@ -197,11 +317,20 @@ private class KeyboardLayout(
   private val openKeyboardPicker: () -> Unit
 ) : LinearLayout(context) {
   private var inputConnectionProvider: (() -> InputConnection?)? = null
-  private var suggestionProvider: ((String, String) -> List<LearnedToken>)? = null
+  private var suggestionProvider: ((String, String, (List<String>) -> Unit) -> Unit)? = null
   private var onTextCommitted: ((String) -> Unit)? = null
   private var onSuggestionsViewed: ((Int) -> Unit)? = null
   private var editorInfoProvider: (() -> EditorInfo?)? = null
-  private lateinit var suggestionRow: LinearLayout
+  private lateinit var suggestionStrip: HorizontalScrollView
+  private val suggestionButtons = mutableListOf<TextView>()
+  private var suggestionAction: ((String) -> Unit)? = null
+  private var renderedSuggestions = emptyList<String>()
+  private var suggestionRevision = 0L
+  private val suggestionRefresh = Runnable { readEditorForSuggestions() }
+  private var selectionCollapsed = true
+  private var capsContext = ""
+  private var lastRenderedCaps: Boolean? = null
+  private var lastRenderedLock: Boolean? = null
   private var upperCase = false
   private var symbols = false
   private var shiftOnce: Boolean? = null
@@ -229,7 +358,7 @@ private class KeyboardLayout(
 
   fun bind(
     connectionProvider: () -> InputConnection?,
-    suggestionProvider: (String, String) -> List<LearnedToken>,
+    suggestionProvider: (String, String, (List<String>) -> Unit) -> Unit,
     editorInfoProvider: () -> EditorInfo?,
     onSuggestionsViewed: (Int) -> Unit,
     onTextCommitted: (String) -> Unit
@@ -239,7 +368,24 @@ private class KeyboardLayout(
     this.editorInfoProvider = editorInfoProvider
     this.onSuggestionsViewed = onSuggestionsViewed
     this.onTextCommitted = onTextCommitted
-    suggestionRow = row(if (landscape) 34 else 46)
+    val suggestionRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    repeat(SUGGESTION_LIMIT) { position ->
+      val button = key("", 1f, role = KeyRole.SUGGESTION) {
+        renderedSuggestions.getOrNull(position)?.let { suggestionAction?.invoke(it) }
+      }
+      button.visibility = View.GONE
+      suggestionButtons.add(button)
+      suggestionRow.addView(button)
+    }
+    suggestionStrip = HorizontalScrollView(context).apply {
+      isHorizontalScrollBarEnabled = false
+      overScrollMode = OVER_SCROLL_NEVER
+      layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (landscape) 34 else 46))
+      addView(suggestionRow, android.widget.FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+      ))
+    }
+    sizeSuggestionButtons(resources.displayMetrics.widthPixels)
     updateEditor(resetKeys = true)
   }
 
@@ -248,9 +394,33 @@ private class KeyboardLayout(
       upperCase = false
       shiftOnce = null
       symbols = false
+      capsContext = ""
     }
+    val info = editorInfoProvider?.invoke()
+    selectionCollapsed = info == null || info.initialSelStart == info.initialSelEnd
     rebuildKeyboard()
     refreshSuggestions()
+  }
+
+  fun selectionChanged(start: Int, end: Int) {
+    selectionCollapsed = start == end
+    refreshSuggestions()
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (w != oldw) sizeSuggestionButtons(w)
+  }
+
+  private fun sizeSuggestionButtons(width: Int) {
+    if (width <= 0) return
+    val chipWidth = maxOf(dp(70), (width - paddingLeft - paddingRight) / 3 - dp(2) * 2)
+    suggestionButtons.forEach { button ->
+      button.layoutParams = (button.layoutParams as LayoutParams).apply {
+        weight = 0f
+        this.width = chipWidth
+      }
+    }
   }
 
   private fun row(height: Int) = LinearLayout(context).apply {
@@ -263,7 +433,9 @@ private class KeyboardLayout(
     removeAllViews()
     letterKeys.clear()
     shiftKey = null
-    addView(suggestionRow)
+    lastRenderedCaps = null
+    lastRenderedLock = null
+    addView(suggestionStrip)
 
     val keyHeight = if (landscape) 40 else 52
     val rows = if (symbols) listOf("1234567890", "@#\$%&*()_", "-/\\:;?!")
@@ -325,7 +497,7 @@ private class KeyboardLayout(
     val action = editorActionLabel()
     controls.addView(key(if (action == "Enter") "\u21b5" else action, 1.7f, action, KeyRole.ACTION) {
       performEditorAction()
-      refreshKeyLabels()
+      refreshSuggestions()
     })
     addView(controls)
     refreshKeyLabels()
@@ -334,6 +506,8 @@ private class KeyboardLayout(
   private fun commit(value: String) {
     if (InputConnectionSafety.commitText(inputConnectionProvider?.invoke(), value)) {
       if (value.length == 1 && value[0].isLetter()) shiftOnce = null
+      capsContext = (capsContext + value).takeLast(64)
+      selectionCollapsed = true
       onTextCommitted?.invoke(value)
       refreshSuggestions()
       refreshKeyLabels()
@@ -343,6 +517,9 @@ private class KeyboardLayout(
   private fun refreshKeyLabels() {
     if (symbols) return
     val caps = hasCaps()
+    if (caps == lastRenderedCaps && upperCase == lastRenderedLock) return
+    lastRenderedCaps = caps
+    lastRenderedLock = upperCase
     letterKeys.forEach { (key, letter) -> key.text = if (caps) letter.uppercase() else letter.toString() }
     shiftKey?.apply {
       background = keyBackground(if (caps) KeyRole.ACTION else KeyRole.CONTROL)
@@ -354,20 +531,14 @@ private class KeyboardLayout(
   private fun hasCaps(): Boolean = upperCase || (shiftOnce ?: shouldAutoCapitalize())
 
   private fun shouldAutoCapitalize(): Boolean {
-    val info = editorInfoProvider?.invoke()
-    val inputText = info?.inputType?.and(android.text.InputType.TYPE_MASK_CLASS) ==
-      android.text.InputType.TYPE_CLASS_TEXT
-    val caps = info?.inputType?.and(android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0 ||
-      info?.inputType?.and(android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS) != 0
-    if (!inputText || (!caps && info?.inputType?.and(android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) == 0)) {
-      return upperCase
-    }
-    val before = runCatching {
-      inputConnectionProvider?.invoke()?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-    }.getOrDefault("")
-    if (info?.inputType?.and(android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0) return true
-    if (before.isBlank()) return true
-    return before.trimEnd().let { it.isEmpty() || it.endsWith('.') || it.endsWith('!') || it.endsWith('?') }
+    val info = editorInfoProvider?.invoke() ?: return false
+    if (!SecureEditorPolicy.allowsLearning(info) ||
+      info.inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+    val capsFlags = info.inputType and (
+      InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+        InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    )
+    return capsFlags != 0 && TextUtils.getCapsMode(capsContext, capsContext.length, capsFlags) != 0
   }
 
   private fun deleteBeforeCursor() {
@@ -425,29 +596,61 @@ private class KeyboardLayout(
       else options and EditorInfo.IME_MASK_ACTION
   }
 
-  private fun refreshSuggestions() {
-    if (!::suggestionRow.isInitialized) return
-    suggestionRow.removeAllViews()
-    if (!SecureEditorPolicy.allowsLearning(editorInfoProvider?.invoke())) return
-    val connection = inputConnectionProvider?.invoke()
-    val beforeCursor = runCatching { connection?.getTextBeforeCursor(64, 0)?.toString().orEmpty() }.getOrDefault("")
+  fun clearSuggestions() {
+    removeCallbacks(suggestionRefresh)
+    suggestionRevision++
+    capsContext = ""
+    renderSuggestions(emptyList(), null)
+  }
+
+  fun refreshSuggestions() {
+    if (!::suggestionStrip.isInitialized) return
+    suggestionRevision++
+    removeCallbacks(suggestionRefresh)
+    postDelayed(suggestionRefresh, 40L)
+  }
+
+  private fun readEditorForSuggestions() {
+    val editor = editorInfoProvider?.invoke() ?: return
+    if (!SecureEditorPolicy.allowsLearning(editor) ||
+      (editor.inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT || !selectionCollapsed) {
+      renderSuggestions(emptyList(), null)
+      return
+    }
+    val connection = inputConnectionProvider?.invoke() ?: return
+    val beforeCursor = runCatching { connection.getTextBeforeCursor(160, 0)?.toString() }.getOrNull() ?: return
+    capsContext = beforeCursor.takeLast(64)
+    refreshKeyLabels()
     val prefix = beforeCursor.takeLastWhile { it.isLetterOrDigit() || it == '\'' }
-    val suggestions = suggestionProvider?.invoke(beforeCursor, prefix).orEmpty()
-    if (suggestions.isNotEmpty()) onSuggestionsViewed?.invoke(suggestions.size)
-    suggestions.forEach { suggestion ->
-      suggestionRow.addView(key(suggestion.token, 1f, role = KeyRole.SUGGESTION) {
-        val current = inputConnectionProvider?.invoke()
-        val currentBeforeCursor = runCatching { current?.getTextBeforeCursor(64, 0)?.toString().orEmpty() }.getOrDefault("")
-        val currentPrefix = currentBeforeCursor.takeLastWhile { it.isLetterOrDigit() || it == '\'' }
-        if (currentPrefix.isNotEmpty()) InputConnectionSafety.deleteSurroundingText(current, currentPrefix.length, 0)
-        if (InputConnectionSafety.commitText(current, "${suggestion.token} ")) {
-          onTextCommitted?.invoke("${suggestion.token} ")
-          refreshSuggestions()
-          refreshKeyLabels()
-        }
-      })
+    val revision = suggestionRevision
+    suggestionProvider?.invoke(beforeCursor, prefix) { suggestions ->
+      if (editorInfoProvider?.invoke() !== editor || suggestionRevision != revision) return@invoke
+      renderSuggestions(suggestions) accept@{ suggestion ->
+        val current = inputConnectionProvider?.invoke() ?: return@accept
+        if (current !== connection || textBeforeCursor(current) != beforeCursor) return@accept
+        if (prefix.isNotEmpty() && !InputConnectionSafety.deleteSurroundingText(current, prefix.length, 0)) return@accept
+        commit("$suggestion ")
+      }
     }
   }
+
+  private fun renderSuggestions(suggestions: List<String>, action: ((String) -> Unit)?) {
+    suggestionAction = action
+    if (renderedSuggestions == suggestions) return
+    renderedSuggestions = suggestions
+    suggestionButtons.forEachIndexed { index, button ->
+      val word = suggestions.getOrNull(index)
+      if (word != null) button.text = word
+      button.visibility = if (word == null) View.GONE else View.VISIBLE
+    }
+    if (::suggestionStrip.isInitialized) suggestionStrip.scrollTo(0, 0)
+    onSuggestionsViewed?.invoke(minOf(3, suggestions.size))
+  }
+
+  private fun textBeforeCursor(connection: InputConnection): String? = runCatching {
+    if (!connection.getSelectedText(0).isNullOrEmpty()) null
+    else connection.getTextBeforeCursor(160, 0)?.toString()
+  }.getOrNull()
 
   private enum class KeyRole { LETTER, CONTROL, SPACE, ACTION, SUGGESTION }
 

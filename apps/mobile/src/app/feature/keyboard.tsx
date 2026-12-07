@@ -1,13 +1,11 @@
-import { useMemo, useState } from 'react';
-import { Linking, TextInput, View, useWindowDimensions } from 'react-native';
-import { Keyboard as KeyboardIcon, Sparkles } from 'lucide-react-native';
-import { control, layout, radius, space, type, useTheme } from '@/theme';
-import { Button, Card, Chip, EmptyState, PrivacyCard, Reveal, Screen, SectionHeader, Switch, Text } from '@/ui';
-import { FeatureHero } from '@/components/FeatureHero';
+import { useState } from 'react';
+import { Alert, Keyboard, Linking, TextInput, View } from 'react-native';
+import { Keyboard as KeyboardIcon } from 'lucide-react-native';
+import { control, radius, space, type, useTheme } from '@/theme';
+import { Button, Card, Row, Screen, Text } from '@/ui';
+import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
+import { FederatedKeyboardRow } from '@/components/FederatedKeyboardRow';
 import { setState, useAttune } from '@/state/store';
-import { ago, percent } from '@/lib/format';
-import { tokenize } from '@/features/keyboard/hinglish';
-import { numeralVariant } from '@/ui/numeralVariant';
 import { getAttuneNative } from '../../../modules/attune-native';
 
 function openKeyboardSettings() {
@@ -28,30 +26,20 @@ export default function KeyboardScreen() {
   const { c, feature } = useTheme();
   const a = feature('keyboard');
   const kb = useAttune((s) => s.keyboard);
-  const { width, fontScale } = useWindowDimensions();
-  const metricWidth = Math.min(width, layout.maxContent + layout.gutter * 2) - layout.gutter * 2 - layout.cardPadding * 2;
-  const [text, setText] = useState('');
-  const tokens = useMemo(() => tokenize(text), [text]);
-  const hi = tokens.filter((t) => t.lang === 'hi').length;
-
-  const mix = kb ? [
-    { label: 'English', v: kb.languageMix.english, color: c.chart.primary },
-    { label: 'Hinglish', v: kb.languageMix.hinglish, color: c.chart.secondary },
-    { label: 'Other', v: kb.languageMix.other, color: c.chart.tertiary },
-  ] : [];
-
-  const setJoined = async (joined: boolean) => {
-    const native = getAttuneNative();
-    if (!native || await native.setFederatedKeyboardEnabled(joined).catch(() => false) === false) return;
-    setState((s) => (s.keyboard ? { keyboard: { ...s.keyboard, federated: { ...s.keyboard.federated, joined } } } : {}));
-    if (joined) {
-      await native.syncFederatedKeyboard().catch(() => null);
-    }
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const closeMenu = () => setMenuOpen(false);
+  const openMenu = () => {
+    Keyboard.dismiss();
+    setMenuOpen(true);
   };
 
   const deleteLearning = async () => {
     const native = getAttuneNative();
-    if (!native || await native.clearKeyboardLearning().catch(() => false) === false) return;
+    if (!native || await native.clearKeyboardLearning().catch(() => false) === false) {
+      Alert.alert('Could not clear learned words');
+      return;
+    }
     setState((s) => (s.keyboard ? {
       keyboard: {
         ...s.keyboard,
@@ -64,154 +52,83 @@ export default function KeyboardScreen() {
     } : {}));
   };
 
+  const confirmDelete = () => {
+    closeMenu();
+    Alert.alert('Clear learned words?', 'This resets your keyboard learning and typing stats.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: deleteLearning },
+    ]);
+  };
+
   return (
-    <Screen compact back title="Attune Keyboard" hero={<FeatureHero feature="keyboard" onGrant={openKeyboardSettings} />}>
-      <Card style={{ gap: space[3] }}>
-        <Button label="Switch keyboard" full onPress={switchKeyboard} icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />} />
-        <Text variant="caption" tone="secondary">Hold Attune’s space bar to switch while typing.</Text>
-        <Button label="Manage keyboards" variant="secondary" full onPress={openKeyboardSettings} />
-      </Card>
-      <SectionHeader title="This week" />
-      <Reveal>
-        <Card>
-          {kb ? (
-            <>
-              <Text variant={numeralVariant(kb.keystrokesSaved.toLocaleString(), metricWidth, fontScale)} tabular accessibilityLabel={`${kb.keystrokesSaved} keystrokes saved`}>
-                {kb.keystrokesSaved.toLocaleString()}
-              </Text>
-              <Text variant="callout" tone="secondary" style={{ marginTop: space[1] }}>
-                keystrokes saved
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[6], marginTop: space[6] }}>
-                <Stat label="Corrections avoided" value={kb.correctionsAvoided.toLocaleString()} />
-                <Stat label="Words learned" value={kb.wordsLearned.toLocaleString()} />
-              </View>
-            </>
-          ) : (
-            <EmptyState
-              icon={<KeyboardIcon size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />}
-              title="No typing stats yet"
-              body="Type with Attune to see your stats."
-            />
-          )}
-        </Card>
-      </Reveal>
-
-      <SectionHeader title="Language mix" />
-      <Reveal index={1}>
-        <Card>
-          {kb && mix.some((m) => m.v > 0) ? (
-            <>
-              <View style={{ flexDirection: 'row', height: space[3], borderRadius: radius.pill, overflow: 'hidden', gap: space[1] / 2 }}>
-                {mix.filter((m) => m.v > 0).map((m) => (
-                  <View key={m.label} style={{ flex: m.v, backgroundColor: m.color }} />
-                ))}
-              </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4], justifyContent: 'space-between', marginTop: space[5] }}>
-                {mix.map((m) => (
-                  <View key={m.label} style={{ gap: space[2] }}>
-                    <Text variant="numeral">{percent(m.v / (mix.reduce((s, x) => s + x.v, 0) || 1))}</Text>
-                    <Text variant="caption" tone="secondary">
-                      {m.label}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </>
-          ) : (
-            <EmptyState title="No language data" />
-          )}
-        </Card>
-      </Reveal>
-
-      <SectionHeader title="Try it" />
-      <Reveal index={2}>
-        <Card>
-          <TextInput
-            value={text}
-            onChangeText={setText}
-            multiline
-            placeholder="Type here"
-            placeholderTextColor={c.textTertiary}
-            selectionColor={a.base}
-            autoCorrect={false}
-            autoCapitalize="none"
-            accessibilityLabel="Typing pad"
-            style={{
-              ...type.body,
-              minHeight: space[9] * 3,
-              padding: space[5],
-              borderRadius: radius.md,
-              backgroundColor: c.surfaceRaised,
-              color: c.text,
-              borderWidth: control.hairline,
-              borderColor: c.borderStrong,
-              textAlignVertical: 'top',
-            }}
-          />
-          {tokens.length > 0 ? (
-            <View style={{ marginTop: space[4], gap: space[3] }}>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2] }}>
-                {tokens.map((t, i) => (
-                  <Chip key={`${t.text}-${i}`} label={`${t.text} · ${t.lang === 'hi' ? 'HI' : 'EN'}`} color={t.lang === 'hi' ? a.text : undefined} soft={t.lang === 'hi' ? a.soft : undefined} />
-                ))}
-              </View>
-              <Text variant="caption" tone="tertiary">
-                {hi} of {tokens.length} Hinglish words
-              </Text>
-            </View>
-          ) : null}
-        </Card>
-      </Reveal>
-
-      <SectionHeader title="Keyboard learning" />
-      <Reveal index={3}>
-        <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[4] }}>
-            <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
-              <Sparkles size={control.icon} color={a.text} strokeWidth={control.stroke} />
-              <Text variant="bodyMedium" style={{ flex: 1, minWidth: 0 }}>
-                Federated learning
-              </Text>
-            </View>
-            <Switch value={!!kb?.federated.joined} onChange={setJoined} color={a.base} disabled={!kb} accessibilityLabel="Join federated learning" />
-          </View>
-          <Text variant="callout" tone="secondary" style={{ marginTop: space[4] }}>
-            Opt in to share privacy-protected model updates. Typed words stay on this phone.
-          </Text>
-          {kb ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: space[6], marginTop: space[6] }}>
-              <Stat label="Rounds joined" value={String(kb.federated.rounds)} half />
-              <Stat label="Model" value={kb.federated.modelVersion ?? 'Not yet'} half />
-              <Stat label="Last sync" value={kb.federated.lastSync ? ago(kb.federated.lastSync) : 'Never'} half />
-              <Stat label="Privacy budget ε" value={kb.federated.epsilon === null ? 'Not spent' : kb.federated.epsilon.toFixed(2)} half />
-            </View>
-          ) : (
-<Text variant="caption" tone="secondary" style={{ marginTop: space[4] }}>No learning stats</Text>
-          )}
-        </Card>
-      </Reveal>
-
-      <Button label="Delete learned keyboard data" color={a.base} full onPress={deleteLearning} />
-
-      <PrivacyCard
-        senses="Which words you type and which you accept or reject."
-        stays="Your personal word model is encrypted with the Android Keystore."
-        never="Text never leaves the phone. Only clipped, noise-added model updates are uploaded."
+    <Screen compact fixed back title="Attune Keyboard"
+      action={<FeatureMenuButton label="Keyboard options" open={menuOpen} onPress={openMenu} />}>
+      <Button
+        label="Switch keyboard"
+        full
+        onPress={switchKeyboard}
+        icon={<KeyboardIcon size={control.icon} color={c.onAccent} strokeWidth={control.stroke} />}
       />
-    </Screen>
-  );
-}
+      <Card style={{ display: historyOpen ? 'none' : 'flex', gap: space[3], flexShrink: 1, padding: space[4] }}>
+        <Text variant="bodyMedium">Try it</Text>
+        <TextInput
+          multiline
+          placeholder="Type in Hinglish"
+          placeholderTextColor={c.textSecondary}
+          selectionColor={a.base}
+          autoCorrect
+          autoCapitalize="none"
+          accessibilityLabel="Typing pad"
+          style={{
+            ...type.body,
+            height: space[10] * 3,
+            minHeight: control.touchTarget,
+            flexShrink: 1,
+            paddingHorizontal: space[4],
+            paddingVertical: space[3],
+            borderRadius: radius.md,
+            backgroundColor: c.surfaceRaised,
+            color: c.text,
+            borderWidth: control.hairline,
+            borderColor: c.borderStrong,
+            textAlignVertical: 'top',
+          }}
+        />
+      </Card>
 
-function Stat({ label, value, half }: { label: string; value: string; half?: boolean }) {
-  return (
-    <View style={{ gap: space[2], width: half ? '50%' : undefined, minWidth: half ? undefined : space[10] * 2, flexShrink: 1, paddingRight: half ? space[3] : undefined }}>
-      <Text variant="numeral" tabular>
-        {value}
-      </Text>
-      <Text variant="caption" tone="secondary">
-        {label}
-      </Text>
-    </View>
+      {historyOpen && (
+        <Card style={{ paddingVertical: space[2] }}>
+          {kb ? (
+            <>
+              <Row title="Words learned" trailing={<Text tabular>{kb.wordsLearned.toLocaleString()}</Text>} />
+              <Row title="Keystrokes saved" trailing={<Text tabular>{kb.keystrokesSaved.toLocaleString()}</Text>} />
+              <Row title="Corrections avoided" trailing={<Text tabular>{kb.correctionsAvoided.toLocaleString()}</Text>} last />
+            </>
+          ) : <Text variant="callout" tone="secondary">No typing stats yet</Text>}
+        </Card>
+      )}
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[3] }}>
+        <View style={{ flex: 1, minWidth: space[10] * 3 }}>
+          <Button full label={historyOpen ? 'Hide history' : 'History'} variant="secondary" onPress={() => {
+            Keyboard.dismiss();
+            setHistoryOpen((open) => !open);
+          }} />
+        </View>
+        <View style={{ flex: 1, minWidth: space[10] * 3 }}>
+          <Button full label="Settings" variant="secondary" onPress={openMenu} />
+        </View>
+      </View>
+
+      <FeatureMenu label="keyboard options" open={menuOpen} onClose={closeMenu}>
+        <Row title="Manage keyboards" onPress={() => { closeMenu(); openKeyboardSettings(); }} />
+        <FederatedKeyboardRow />
+        <Row title="Privacy" onPress={() => {
+          closeMenu();
+          Alert.alert('Keyboard privacy', 'Suggestions run on this phone. Learned words are encrypted. You can clear them here.');
+        }} />
+        <Row title="Clear learned words" onPress={confirmDelete} last />
+      </FeatureMenu>
+    </Screen>
   );
 }

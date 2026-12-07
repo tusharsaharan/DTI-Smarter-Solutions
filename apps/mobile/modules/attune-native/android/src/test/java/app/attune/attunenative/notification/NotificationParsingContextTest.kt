@@ -32,6 +32,32 @@ class NotificationParsingContextTest {
   )
 
   @Test
+  fun bundledHinglishExamUpdateCanAppearInInboxWithoutAnAndroidRepost() {
+    val exam = "Kal ka exam 10 baje room C-305 mein hai"
+    val earlier = "Kal milte hain"
+    val parsed = parse(listOf(message(earlier, now - 1_000L), message(exam)))
+    assertEquals(2, parsed.messages.size)
+    assertEquals(exam, parsed.displayText)
+    val meaning = CollegeNotificationContext.refine(
+      parsed.latestTextForScoring,
+      NotificationMeaningAnalyzer.analyze(parsed.latestTextForScoring, parsed.conversationContext.map { it.text })
+    )
+    assertEquals(NotificationIntent.TIME_SENSITIVE, meaning.intent)
+    val score = NotificationScorer().scoreGuarded(
+      meaning, exam, SenderTier.UNKNOWN, PersonalSignal.NONE, ChatRule.AUTO,
+      SourceAppCategory.MESSAGING, NotificationContextSignal()
+    )
+    val input = NotificationAdaptationInput(
+      score.points, isSelfNotification = false, isOngoing = false, hasContent = true,
+      hasOpenOriginalFallback = false, canPostAttuneNotification = false,
+      interpretationCertain = !meaning.abstain, confidence = score.confidence
+    )
+    assertTrue(NotificationAdaptationPolicy.canSurfaceInInbox(input))
+    assertFalse(NotificationAdaptationPolicy.canSurfaceInInbox(input.copy(interpretationCertain = false)))
+    assertFalse(NotificationAdaptationPolicy.canSurfaceInInbox(input.copy(isProtectedCategory = true)))
+  }
+
+  @Test
   fun oldUrgentRequestDoesNotPoisonTheCurrentCancellation() {
     val parsed = parse(
       listOf(

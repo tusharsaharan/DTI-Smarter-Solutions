@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeInboxEntry, NotificationRankedEvent } from '../../modules/attune-native';
 import { getState, initialState, setState } from './store';
-import { refreshNotifications, startNativeHydration } from './nativeHydration';
+import { deriveFeatureStatuses, refreshNotifications, startNativeHydration } from './nativeHydration';
 
 const native = vi.hoisted(() => ({
   getStatusSnapshot: vi.fn(async () => ({ cameraPermission: true })),
@@ -30,6 +30,18 @@ describe('Priority Inbox hydration', () => {
     stop = undefined;
     setState(initialState);
     vi.clearAllMocks();
+  });
+
+  it('shows the Android ranking switch state in preference to the saved UI state', () => {
+    const saved = {
+      notify: true, keyboard: false, focus: false, attention: false, volume: false,
+    };
+    const status = deriveFeatureStatuses({
+      notificationListenerConnected: true,
+      notificationHealth: { adaptationEnabled: false },
+    }, initialState.permissions, saved);
+    expect(status.notify).toMatchObject({ enabled: false, mode: 'off' });
+    expect(deriveFeatureStatuses({}, initialState.permissions, saved).notify.enabled).toBe(true);
   });
 
   it('hydrates stored rankings through the actual inbox method', async () => {

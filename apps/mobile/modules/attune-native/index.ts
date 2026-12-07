@@ -111,6 +111,14 @@ export type AmbientSampleEvent = {
 
 export type NativeHistoryRecord = Record<string, unknown>;
 
+export type AmbientRingerProposal = {
+  id: number;
+  from: number;
+  to: number;
+  max: number;
+  endsAtMs: number | null;
+};
+
 /** Saved Ambient Volume profile, mirrored from the JS store into the native config store. */
 export type NativeVolumeProfile = {
   id: string;
@@ -164,6 +172,7 @@ export type AttentionSampleEvent = {
   confidence?: number | null;
   reason?: string;
   motion?: Record<string, unknown>;
+  motionEstimate?: Record<string, unknown> | null;
   sensorStatus?: Record<string, unknown>;
   cameraReason?: string | null;
   calibrationStatus?: string;
@@ -173,6 +182,7 @@ type AttuneNativeEvents = {
   onNotificationRanked(event: NotificationRankedEvent): void;
   onInboxChanged(event: { atMs: number }): void;
   onAmbientSample(event: AmbientSampleEvent): void;
+  onAmbientRingerCountdown(event: { proposal: AmbientRingerProposal | null }): void;
   onAttentionFrame(event: AttentionSampleEvent): void;
   onNativeStatusChanged(event: AttuneNativeStatus): void;
 };
@@ -184,6 +194,11 @@ export declare class AttuneNativeModule extends NativeModule<AttuneNativeEvents>
   openSettings(setting: string): Promise<boolean>;
   showKeyboardPicker?(): Promise<boolean>;
   getNotificationRecords(limit?: number): Promise<NotificationRankedEvent[]>;
+  reviewVisibleNotifications?(): Promise<void>;
+  setAmbientCountdownAvailable?(available: boolean): Promise<void>;
+  showAmbientCountdown?(id: number): Promise<void>;
+  cancelAmbientCountdown?(id: number): Promise<void>;
+  dismissOriginalNotification?(id: string, postedAtMs: number): Promise<boolean>;
   clearNotificationRecords(): Promise<boolean>;
   deleteNotificationRecord(id: string): Promise<boolean>;
   setNotificationAdaptationEnabled(enabled: boolean): Promise<boolean>;

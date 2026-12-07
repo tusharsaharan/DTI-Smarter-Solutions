@@ -114,16 +114,23 @@ class AttentionMeasurementRecorder(private val context: Context) {
       val cameraClassification: AttentionClassification?,
       val usage: AttentionUsageEvidence?,
       val screenUsable: Boolean,
+      val calibrating: Boolean,
       val elapsedMs: Long,
       val wallMs: Long
     ) {
       fun event(): Map<String, Any?> {
+        val motionEstimate = if (screenUsable && sensors.running && !calibrating) {
+          if (evidence.classification.source == "sensor_fusion") evidence
+          else AttentionCurrentEvidence.select(elapsedMs, screenUsable, false, null, motion, true) { usage }
+            .takeIf { it.classification.source == "sensor_fusion" }
+        } else null
         val cameraFields = if (evidence.classification.source == "camera") {
           camera.toMap(elapsedMs) + mapOf("frameNumber" to camera.framesObserved)
         } else emptyMap()
         return cameraFields + evidence.toEvent(elapsedMs, wallMs) + mapOf(
           "motion" to motion.toMap(),
           "sensorStatus" to sensors.toMap(),
+          "motionEstimate" to motionEstimate?.toEvent(elapsedMs, wallMs),
           "cameraReason" to cameraClassification?.takeIf { it.label == AttentionLabel.UNKNOWN }?.reason,
           "calibrationStatus" to camera.calibrationStatus
         ) + AttentionCurrentEvidence.motionEventTiming(motion, elapsedMs, wallMs)
@@ -148,7 +155,7 @@ class AttentionMeasurementRecorder(private val context: Context) {
       if (screen != null) evidence = evidence.copy(validUntilElapsedMs = minOf(evidence.validUntilElapsedMs, screen.validUntilElapsedMs))
       evidence = calibration.guard(evidence, GazeCalibrationRuntime.publication(), elapsedMs)
       return CurrentSelection(evidence, motion, sensors, camera, cameraClassification, cached,
-        screen?.usable == true, elapsedMs, wallMs)
+        screen?.usable == true, calibration.active, elapsedMs, wallMs)
     }
   }
 }

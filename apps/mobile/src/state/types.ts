@@ -169,11 +169,15 @@ export interface AttentionLiveStatus {
   confidence: number;
   reason: string;
   phonePosition?: string;
+  phoneTiltDegrees?: number;
   phoneMovement?: string;
   sensorSummary?: string;
   cameraHint?: string;
   validUntilMs?: number;
   motionValidUntilMs?: number;
+  lookingGraceUntilMs?: number;
+  cameraUncertain?: boolean;
+  motionEstimate?: { label: string; validUntilMs: number };
 }
 
 export interface AttentionDay {

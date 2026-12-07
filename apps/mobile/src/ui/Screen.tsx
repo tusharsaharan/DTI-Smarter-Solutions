@@ -24,6 +24,8 @@ export interface ScreenProps {
   eyebrowColor?: string;
   back?: boolean;
   compact?: boolean;
+  /** Keeps the page fixed while allowing its controls to resize with the keyboard. */
+  fixed?: boolean;
   /** Right-side header slot (icon button). */
   action?: ReactNode;
   /** Extra space at the bottom (e.g. above the tab bar). */
@@ -39,7 +41,7 @@ const contentWidth = layout.maxContent + layout.gutter * 2;
 /**
  * Standard page: an editorial title with a quiet, opaque compact header on scroll.
  */
-export function Screen({ title, eyebrow, eyebrowColor, back, compact = false, action, bottomInset = 0, hero, children }: ScreenProps) {
+export function Screen({ title, eyebrow, eyebrowColor, back, compact = false, fixed = false, action, bottomInset = 0, hero, children }: ScreenProps) {
   const goBack = useScreenBack(back ? '/' : null);
   const { c } = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -66,10 +68,21 @@ export function Screen({ title, eyebrow, eyebrowColor, back, compact = false, ac
   }));
 
   const headerH = insets.top + layout.headerHeight;
+  const featureHero = hero && <View style={{ width: '100%', maxWidth: contentWidth, alignSelf: 'center' }}>{hero}</View>;
+  const content = (
+    <View style={{ width: '100%', maxWidth: contentWidth, alignSelf: 'center', paddingHorizontal: layout.gutter, gap: layout.sectionGap, flexShrink: fixed ? 1 : undefined }}>
+      {children}
+    </View>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Animated.ScrollView
+      {fixed ? (
+        <View style={{ flex: 1, paddingTop: headerH + space[4], paddingBottom: insets.bottom + space[4] + bottomInset }}>
+          {featureHero}
+          {content}
+        </View>
+      ) : <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
@@ -92,9 +105,9 @@ export function Screen({ title, eyebrow, eyebrowColor, back, compact = false, ac
             {title}
           </EditorialTitle>
         </Animated.View>}
-        {hero && <View style={{ width: '100%', maxWidth: contentWidth, alignSelf: 'center' }}>{hero}</View>}
-        <View style={{ width: '100%', maxWidth: contentWidth, alignSelf: 'center', paddingHorizontal: layout.gutter, gap: layout.sectionGap }}>{children}</View>
-      </Animated.ScrollView>
+        {featureHero}
+        {content}
+      </Animated.ScrollView>}
 
       {/* Compact header */}
       <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: headerH }}>

@@ -75,6 +75,19 @@ class NotificationInboxTest {
   // ── Held messages stay readable after a restart, and only encrypted ──
 
   @Test
+  fun androidClearingOnlyArchivesMatchingRetainedPreviews() {
+    val inbox = store()
+    assertTrue(inbox.upsert(entry("routed", verdict = InboxVerdict.PRIORITY)))
+    assertTrue(inbox.upsert(entry("preview", verdict = InboxVerdict.PRIORITY).copy(sourceRetained = true)))
+    assertTrue(inbox.upsert(entry("other", notificationId = "chat-2").copy(sourceRetained = true)))
+    assertFalse(inbox.reconcileRetainedSources(now - 1L) { false })
+    assertTrue(inbox.reconcileRetainedSources(now) { it == "chat-2" })
+    assertEquals(InboxState.READ_ELSEWHERE, inbox.find("preview")?.state)
+    assertEquals(InboxState.ACTIVE, inbox.find("routed")?.state)
+    assertEquals(InboxState.ACTIVE, inbox.find("other")?.state)
+  }
+
+  @Test
   fun legacyDigestImportsIntoEncryptedInboxWithoutResettingExistingEntryState() {
     val json = """{"version":1,"entries":[{"id":"old-source","packageName":"com.whatsapp",
       "postedAtMs":$now,"title":"Class","text":"Previous held text","score":21}]}"""
@@ -417,5 +430,54 @@ class PersonalizationTest {
     assertNull(FeedbackKind.fromWire("family"))
     assertEquals(ChatRule.ALWAYS_PRIORITY, ChatRule.fromWire("always-priority"))
     assertEquals(SenderTier.FAMILY, SenderTier.fromWire("family"))
+  }
+
+  @Test
+  fun repeatedNegativeFeedbackSaturatesAtMinusTwentyDecaysAndCannotSuppressStrongDeadline() {
+    var state = PersonalizationState()
+    repeat(30) { index ->
+      state = PersonalizationModel.recordFeedback(
+        state,
+        "msg-$index",
+        "sender-1",
+        "conv-1",
+        FeedbackKind.MARKED_NOT_IMPORTANT,
+        now + index * 1_000L
+      )
+    }
+    val saturated = PersonalizationModel.signalFor(state, "sender-1", "conv-1", now + 30_000L)
+    assertTrue(
+      "Repeated negative feedback must stay bounded inside [-20, -18], got ${saturated.points}",
+      saturated.points in -20..-18
+    )
+
+    // Half-life decay restores the negative penalty cleanly even without new exposure.
+    val decayed = PersonalizationModel.signalFor(
+      state,
+      "sender-1",
+      "conv-1",
+      now + 30_000L + 4 * PersonalizationModel.HALF_LIFE_MS
+    )
+    assertTrue(
+      "Expected half-life decay from ${saturated.points} toward 0, got ${decayed.points}",
+      decayed.points > saturated.points && decayed.points <= 0
+    )
+
+    // Even at -20 saturation, a strong college deadline still clears the priority floor (65).
+    val deadlineText = "Exam room shifted to LT-2 at 10am tomorrow"
+    val meaning = CollegeNotificationContext.refine(
+      deadlineText,
+      NotificationMeaningAnalyzer.analyze(deadlineText)
+    )
+    val score = NotificationScorer().scoreGuarded(
+      meaning,
+      deadlineText,
+      SenderTier.CLASS,
+      saturated,
+      ChatRule.AUTO,
+      SourceAppCategory.MESSAGING,
+      NotificationContextSignal(calendarBusy = true)
+    )
+    assertTrue("Strong deadline must still bypass -20 drift penalty, got ${score.points}", score.points >= 65)
   }
 }
