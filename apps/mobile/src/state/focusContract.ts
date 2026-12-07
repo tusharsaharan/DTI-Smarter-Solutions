@@ -115,7 +115,8 @@ const REASONS: Record<string, string> = {
   focus_place_permission_required: 'Allow location access to save your campus.',
   focus_place_location_disabled: 'Turn on Android location to save your campus.',
   focus_place_fix_unavailable: 'Android could not find your current location. Try again while you are on campus.',
-  focus_place_fix_inaccurate: 'The location is too approximate to save your campus. Try again with precise location enabled.',
+  focus_place_precise_required: 'Enable precise location in Android settings to save your campus.',
+  focus_place_fix_inaccurate: 'Your location fix is too weak to save your campus. Try again near a window or outdoors.',
 };
 
 export const focusReason = (value: string): string => REASONS[value] ?? value.replaceAll('_', ' ');

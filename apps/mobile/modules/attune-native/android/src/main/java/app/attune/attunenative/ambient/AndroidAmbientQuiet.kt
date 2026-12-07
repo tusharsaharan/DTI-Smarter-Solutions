@@ -44,7 +44,7 @@ internal class AndroidAmbientQuiet(
     val placeKey = "saved-place"
     if (place == SavedPlaceMatch.OUTSIDE || anchor == null) episode.clearWhenOutside(placeKey)
     return ambientQuietContext(classKey, placeKey, place, settingsStore.allowTimetableOnly())
-      ?.let { it.copy(placeRevision = placeRevision.takeIf { placeKey in it.keys }) }
+      ?.let { quiet -> quiet.copy(placeRevision = placeRevision.takeIf { placeKey in quiet.keys }) }
   }
 
   fun hasActiveVolumeProfile(): Boolean =
