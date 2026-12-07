@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getState, initialState, setState } from './store';
 import { deriveFeatureStatuses, startNativeHydration } from './nativeHydration';
+import { attentionDisplayLabel } from './attentionContract';
 
 const harness = vi.hoisted(() => ({
   events: new Map<string, (event: Record<string, unknown>) => void>(),
@@ -70,6 +71,35 @@ describe('attention native hydration lifecycle', () => {
     expect(getState().attentionLive?.cameraHint).toContain('Blinking');
     await vi.advanceTimersByTimeAsync(2001);
     expect(getState().attentionLive?.confidence).toBe(0);
+  });
+
+  it('holds the displayed gaze through brief uncertainty without changing the underlying reading', async () => {
+    stop = startNativeHydration();
+    await vi.advanceTimersByTimeAsync(0);
+    const frame = (label: string) => harness.events.get('onAttentionFrame')!({
+      ...event, label, timestampMs: Date.now(), validUntilMs: Date.now() + 2_000,
+      reason: label === 'UNKNOWN' ? 'eyes_closed_or_occluded' : 'on_screen',
+      confidence: label === 'UNKNOWN' ? 0 : .72,
+    });
+    const display = () => attentionDisplayLabel(getState().attentionLive!);
+
+    frame('UNKNOWN');
+    expect(display()).toBe('Likely looking at screen');
+    expect(getState().attentionLive).toMatchObject({ label: 'Attention uncertain', confidence: 0 });
+    await vi.advanceTimersByTimeAsync(500);
+    frame('ATTENDED');
+    await vi.advanceTimersByTimeAsync(250);
+    frame('UNKNOWN');
+    await vi.advanceTimersByTimeAsync(1_500);
+    frame('UNKNOWN');
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(display()).toBe('Likely looking at screen');
+    await vi.advanceTimersByTimeAsync(2);
+    expect(display()).toBe('Attention uncertain');
+    frame('ATTENDED');
+    expect(display()).toBe('Likely looking at screen');
+    frame('PASSIVE');
+    expect(display()).toBe('Likely looking away');
   });
 
   it('restores an enabled preference once on foreground entry, not on every status change', async () => {

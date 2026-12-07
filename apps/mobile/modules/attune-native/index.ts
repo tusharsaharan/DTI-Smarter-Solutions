@@ -164,6 +164,7 @@ export type AttentionSampleEvent = {
   confidence?: number | null;
   reason?: string;
   motion?: Record<string, unknown>;
+  motionEstimate?: Record<string, unknown> | null;
   sensorStatus?: Record<string, unknown>;
   cameraReason?: string | null;
   calibrationStatus?: string;

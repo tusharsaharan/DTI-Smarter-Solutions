@@ -12,7 +12,7 @@ import { readContextEvidence } from '../../modules/attune-native/contextEvidence
 import { getState, setState } from './store';
 import { normalizeEnvironment, normalizeRingVolume } from './nativeContract';
 import { applyRankedEvent, mapHealth, mapPerson, mergeNotifications } from './notifyMapping';
-import { expireAttentionLive, mapAttentionHistory, mapAttentionLive } from './attentionContract';
+import { expireAttentionLive, mapAttentionHistory, mapAttentionLive, withAttentionDisplayGrace } from './attentionContract';
 import { restoreAttentionSensing } from './attentionActions';
 import { mapFocusStatus } from './focusContract';
 import type {
@@ -377,7 +377,9 @@ function applyNativeState(
       focus,
       focusLog: dndHistory === null ? state.focusLog : mapFocusEvents(dndHistory),
       attention: attentionHistory === null ? state.attention : mapAttentionHistory(attentionHistory),
-      attentionLive: !enabled.attention ? null : applyAttentionSnapshot ? mapAttentionLive(asMap(snapshot.attention)) : state.attentionLive,
+      attentionLive: !enabled.attention ? null : applyAttentionSnapshot
+        ? withAttentionDisplayGrace(mapAttentionLive(asMap(snapshot.attention)), state.attentionLive)
+        : state.attentionLive,
       volume: nativeAmbient.length > 0
         ? nativeAmbient.reduce(appendVolumeSample, state.volume)
         : latestAmbient
@@ -422,7 +424,9 @@ export function startNativeHydration(): () => void {
   const armAttentionExpiry = () => {
     if (attentionExpiry !== undefined) clearTimeout(attentionExpiry);
     const current = getState().attentionLive;
-    const deadlines = [current?.validUntilMs, current?.motionValidUntilMs].filter((value): value is number => value !== undefined);
+    const deadlines = [current?.validUntilMs, current?.motionValidUntilMs, current?.lookingGraceUntilMs,
+      current?.motionEstimate?.validUntilMs]
+      .filter((value): value is number => value !== undefined);
     if (deadlines.length === 0 || disposed) return;
     const deadline = Math.min(...deadlines);
     attentionExpiry = setTimeout(() => {
@@ -526,7 +530,7 @@ export function startNativeHydration(): () => void {
     if (!getState().features.attention.enabled) return;
     const live: AttentionLiveStatus = mapAttentionLive(event);
     setState((state) => ({
-      attentionLive: live,
+      attentionLive: withAttentionDisplayGrace(live, state.attentionLive),
       features: { ...state.features, attention: deriveAttentionStatus({
         camera: { running: event.source === 'camera' }, attentionSensors: event.sensorStatus,
       }, state.permissions, state.features.attention.enabled, live) },
