@@ -21,22 +21,16 @@ data class KeyboardMetrics(
 class KeyboardMetricsStore(context: Context) {
   private val prefs = context.getSharedPreferences("attune_keyboard_metrics", Context.MODE_PRIVATE)
 
-  fun recordKeyCommit(text: String) {
-    if (text.isBlank()) return
-    prefs.edit()
-      .putInt("keystrokes", prefs.getInt("keystrokes", 0) + text.length)
-      .apply()
+  fun recordTyping(keystrokes: Int, suggestions: Int) {
+    if (keystrokes == 0 && suggestions == 0) return
+    prefs.edit().apply {
+      if (keystrokes > 0) putInt("keystrokes", prefs.getInt("keystrokes", 0) + keystrokes)
+      if (suggestions > 0) putInt("suggestions_displayed", prefs.getInt("suggestions_displayed", 0) + suggestions)
+    }.apply()
   }
 
   fun recordWordTyped() {
     prefs.edit().putInt("words_typed", prefs.getInt("words_typed", 0) + 1).apply()
-  }
-
-  fun recordSuggestionsDisplayed(count: Int) {
-    if (count < 1) return
-    prefs.edit()
-      .putInt("suggestions_displayed", prefs.getInt("suggestions_displayed", 0) + count)
-      .apply()
   }
 
   fun recordSuggestionAccepted() {

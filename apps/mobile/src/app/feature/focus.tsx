@@ -1,13 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Linking, PermissionsAndroid, Platform, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Alert, Linking, PermissionsAndroid, Platform, View } from 'react-native';
 import { BellOff, BellRing, Calendar, MapPin, Moon, Pause, Smartphone, Undo2, Footprints, type LucideIcon } from 'lucide-react-native';
 import { control, radius, space, useTheme } from '@/theme';
-import { Button, Card, EmptyState, PressableScale, PrivacyCard, Reveal, Ring, Screen, SectionHeader, Switch, Text } from '@/ui';
+import { Button, Card, EmptyState, PressableScale, Reveal, Ring, Row, Screen, SectionHeader, Switch, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
+import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
+import { FeaturePanelButtons, type FeaturePanel } from '@/components/FeaturePanelButtons';
 import { FocusLearning } from '@/components/FocusLearning';
 import { useAttune } from '@/state/store';
 import { refreshFocusState } from '@/state/focusActions';
-import { focusReason, freshFocusProbability } from '@/state/focusContract';
+import { focusCountdownSeconds, focusReason, freshFocusProbability } from '@/state/focusContract';
 import { getAttuneNative } from '../../../modules/attune-native';
 import type { NativeContextSignalEvidence } from '../../../modules/attune-native/contextEvidence';
 import { clock } from '@/lib/format';
@@ -55,13 +57,50 @@ export default function FocusScreen() {
   const [placeBusy, setPlaceBusy] = useState(false);
   const [placeMessage, setPlaceMessage] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now);
+  const [panel, setPanel] = useState<FeaturePanel>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+  const skipRequest = useRef(false);
   const rules = { starred: focus?.allowPrioritySenders ?? true, repeat: focus?.allowRepeatCallers ?? true };
+  const pending = focus?.pending ?? null;
+  const countdownActive = pending !== null && panel !== 'settings';
+  const countdown = focusCountdownSeconds(pending, now);
+  const closeMenu = () => setMenuOpen(false);
 
   useEffect(() => {
     void refreshFocusState().then(() => setNow(Date.now())).catch(() => {});
-    const timer = setInterval(() => setNow(Date.now()), 5_000);
-    return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), countdownActive ? 1_000 : 5_000);
+    return () => clearInterval(timer);
+  }, [countdownActive]);
+
+  useEffect(() => {
+    if (!pending || !countdownActive) return;
+    const timer = setTimeout(() => { void refreshFocusState().catch(() => {}); },
+      Math.max(0, pending.deadlineAtMs - Date.now()) + 1_000);
+    return () => clearTimeout(timer);
+  }, [countdownActive, pending]);
+
+  const skipPending = async () => {
+    const native = getAttuneNative();
+    if (!native || !pending || skipRequest.current) return;
+    skipRequest.current = true;
+    setSkipping(true);
+    setError(null);
+    try {
+      const saved = await native.skipFocusPrediction(pending.id);
+      await refreshFocusState();
+      if (saved) haptic.toggle();
+      else setError('Could not skip. Check the current Focus status.');
+    } catch {
+      setError('Could not confirm Skip. You can also skip in the Android notification.');
+    } finally {
+      skipRequest.current = false;
+      setSkipping(false);
+    }
+  };
 
   const probability = freshFocusProbability(focus, now);
   const freshContext = ctx && now - ctx.at >= 0 && now - ctx.at <= 120_000 ? ctx : null;
@@ -110,13 +149,14 @@ export default function FocusScreen() {
     setPlaceBusy(true);
     setPlaceMessage(null);
     try {
-      if (save && perms.location !== 'granted') {
-        const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+      const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+      if (save && !await PermissionsAndroid.check(fine)) {
         const coarse = PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION;
         const permissions = await PermissionsAndroid.requestMultiple([fine, coarse]);
-        if (permissions[fine] !== PermissionsAndroid.RESULTS.GRANTED && permissions[coarse] !== PermissionsAndroid.RESULTS.GRANTED) {
+        if (permissions[fine] !== PermissionsAndroid.RESULTS.GRANTED) {
           if (permissions[fine] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) await Linking.openSettings();
-          setPlaceMessage(focusReason('focus_place_permission_required'));
+          setPlaceMessage(focusReason(permissions[coarse] === PermissionsAndroid.RESULTS.GRANTED
+            ? 'focus_place_precise_required' : 'focus_place_permission_required'));
           return;
         }
       }
@@ -169,9 +209,8 @@ export default function FocusScreen() {
   ];
 
   return (
-    <Screen compact back title="Smart Focus" hero={<FeatureHero feature="focus" onGrant={grant} />}>
-      <FocusLearning>
-      {focus?.warningNeedsRepair ? <Button label="Open warning notification settings" variant="secondary" onPress={() => void repairWarning()} /> : null}
+    <Screen compact back title="Smart Focus" hero={<FeatureHero feature="focus" onGrant={grant} />}
+      action={<FeatureMenuButton label="Smart Focus options" open={menuOpen} onPress={() => setMenuOpen(true)} />}>
       <Reveal>
         <Card>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space[5] }}>
@@ -188,28 +227,12 @@ export default function FocusScreen() {
                 {nativeAvailable ? (dnd ? 'On' : 'Off') : 'Unavailable'}
               </Text>
               <Text variant="caption" tone="secondary">
-                {!nativeAvailable ? 'Android DND status is unavailable here' : score === null ? 'Waiting for fresh context' : probability !== null ? 'Predicted interruptibility, 0 to 100' : 'Context estimate, 0 to 100'}
+                {!nativeAvailable ? 'Android status unavailable' : score === null ? 'Waiting for context' : probability !== null ? 'Predicted interruptibility' : 'Context estimate'}
               </Text>
             </View>
           </View>
-          {freshContext && freshContext.reasons.length > 0 ? (
-            <View style={{ marginTop: space[6], gap: space[3] }}>
-              {freshContext.reasons.map((r) => (
-                <View key={r} style={{ flexDirection: 'row', gap: space[2], alignItems: 'center' }}>
-                  <View style={{ width: space[1], height: space[1], borderRadius: radius.pill, backgroundColor: a.text }} />
-                  <Text variant="callout" tone="secondary" style={{ flex: 1 }}>
-                    {r}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <Text variant="callout" tone="tertiary" style={{ marginTop: space[5] }}>
-              Reasons will appear here as Attune senses your moment.
-            </Text>
-          )}
-          <View style={{ marginTop: space[6], gap: space[4] }}>
-            <Button label={focus?.ownsDnd ? 'End Attune DND' : 'Start DND now'} variant="secondary" loading={busy}
+          <View style={{ marginTop: space[4], gap: space[3] }}>
+            <Button label={focus?.ownsDnd ? 'End Attune DND' : 'Start DND now'} full loading={busy}
               disabled={!getAttuneNative() || busy || (dnd && !focus?.ownsDnd)} onPress={() => void manual(!focus?.ownsDnd)} />
              {dnd && !focus?.ownsDnd ? <Text variant="callout" tone="secondary">DND belongs to Android or another app. Attune will leave it alone.</Text> : null}
              {focus?.ownsDnd && focus.dndPhase !== 'active' ? <Text variant="callout" tone="secondary" accessibilityLiveRegion="polite">
@@ -218,104 +241,126 @@ export default function FocusScreen() {
              {focus?.policyUpdatePending ? <Text variant="callout" tone="danger" accessibilityLiveRegion="polite">
                {focus.policyUpdateReason ?? 'Your exception change has not been confirmed. Check the current Android DND policy.'}
              </Text> : null}
-            <Text variant="callout" tone="secondary">Manual choices teach Focus. Timetable predictions always wait for the warning.</Text>
+            {pending && panel !== 'settings' && (
+              <>
+                <Text variant="bodyMedium" tabular>
+                  {!pending.confirmed ? 'Preparing DND warning' : countdown !== null && countdown > 0 ? `DND in ${countdown}s` : 'Checking DND status'}
+                </Text>
+                <Button label="Skip this time" variant="secondary" loading={skipping} onPress={() => void skipPending()} />
+              </>
+            )}
+            {focus?.warningNeedsRepair && (
+              <Button label="Fix warning notifications" variant="secondary" onPress={() => void repairWarning()} />
+            )}
             {error ? <Text variant="callout" tone="danger" accessibilityLiveRegion="polite">{error}</Text> : null}
           </View>
         </Card>
       </Reveal>
-      </FocusLearning>
+      <FeaturePanelButtons panel={panel} onSelect={setPanel} />
 
-      <SectionHeader title="Let through" />
-      <Reveal index={1}>
-        <Card>
-          <RuleRow title="Starred contacts" sub="People starred in Android contacts" value={rules.starred} onChange={(v) => void changeRule('starred', v)} color={a.base} disabled={busy || !getAttuneNative()} />
-          <RuleRow title="Repeat callers" sub="Android repeat-caller exception" value={rules.repeat} onChange={(v) => void changeRule('repeat', v)} color={a.base} disabled={busy || !getAttuneNative()} last />
-          <Text variant="callout" tone="secondary" style={{ marginTop: space[3] }}>Priority Inbox alerts also depend on Android’s channel and DND settings; Focus cannot promise every alert will bypass them.</Text>
-        </Card>
-      </Reveal>
+      {panel === 'settings' && <>
+        <FocusLearning />
+        <SectionHeader title="Let through" />
+        <Reveal index={1}>
+          <Card>
+            <RuleRow title="Starred contacts" sub="People starred in Android contacts" value={rules.starred} onChange={(v) => void changeRule('starred', v)} color={a.base} disabled={busy || !getAttuneNative()} />
+            <RuleRow title="Repeat callers" sub="Android repeat-caller exception" value={rules.repeat} onChange={(v) => void changeRule('repeat', v)} color={a.base} disabled={busy || !getAttuneNative()} last />
+            <Text variant="callout" tone="secondary" style={{ marginTop: space[3] }}>Priority Inbox alerts also depend on Android’s channel and DND settings; Focus cannot promise every alert will bypass them.</Text>
+          </Card>
+        </Reveal>
 
-      <SectionHeader title="Context signals" />
-      <Reveal index={2}>
-        <Card>
-          {signals.map((s, i) => {
-            const Icon = s.icon;
-            const status = perms[s.perm];
-            const canAllow = nativeAvailable && status !== 'granted' && s.perm !== 'location';
-            return (
-              <View
-                key={s.label}
-                accessible={!canAllow}
-                accessibilityLabel={`${s.label}: ${s.value ?? signalStatus(readings[s.reading])}. ${PERM_LABEL[status]}`}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[5], borderBottomWidth: i === signals.length - 1 ? 0 : 1, borderBottomColor: c.border }}
-              >
-                <Icon size={control.icon} color={c.textSecondary} strokeWidth={control.stroke} />
-                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                  <Text variant="bodyMedium">{s.label}</Text>
-                  {canAllow ? <PressableScale accessibilityRole="button" accessibilityLabel={`Allow ${s.label}`} hitSlop={control.hitSlop}
-                    onPress={() => void allowSignal(s.perm)}><Text variant="caption" tone="secondary">Allow in Android</Text></PressableScale>
-                    : <Text variant="caption" color={status === 'granted' ? c.success : c.textTertiary}>{PERM_LABEL[status]}</Text>}
+        <SectionHeader title="Context signals" />
+        <Reveal index={2}>
+          <Card>
+            {freshContext?.reasons.map((reason) => (
+              <Text key={reason} variant="callout" tone="secondary" style={{ marginBottom: space[2] }}>{reason}</Text>
+            ))}
+            {signals.map((s, i) => {
+              const Icon = s.icon;
+              const status = perms[s.perm];
+              const canAllow = nativeAvailable && status !== 'granted' && s.perm !== 'location';
+              return (
+                <View
+                  key={s.label}
+                  accessible={!canAllow}
+                  accessibilityLabel={`${s.label}: ${s.value ?? signalStatus(readings[s.reading])}. ${PERM_LABEL[status]}`}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[5], borderBottomWidth: i === signals.length - 1 ? 0 : 1, borderBottomColor: c.border }}
+                >
+                  <Icon size={control.icon} color={c.textSecondary} strokeWidth={control.stroke} />
+                  <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                    <Text variant="bodyMedium">{s.label}</Text>
+                    {canAllow ? <PressableScale accessibilityRole="button" accessibilityLabel={`Allow ${s.label}`} hitSlop={control.hitSlop}
+                      onPress={() => void allowSignal(s.perm)}><Text variant="caption" tone="secondary">Allow in Android</Text></PressableScale>
+                      : <Text variant="caption" color={status === 'granted' ? c.success : c.textTertiary}>{PERM_LABEL[status]}</Text>}
+                  </View>
+                  <Text variant="calloutMedium" tone={s.value ? 'primary' : 'tertiary'} style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
+                    {s.value ?? signalStatus(readings[s.reading])}
+                  </Text>
                 </View>
-                <Text variant="calloutMedium" tone={s.value ? 'primary' : 'tertiary'} style={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
-                  {s.value ?? signalStatus(readings[s.reading])}
-                </Text>
-              </View>
-            );
-          })}
-          <View style={{ gap: space[3] }}>
-            <Text variant="callout" tone="secondary">Save your campus while you’re there. The saved place stays on this phone.</Text>
-            <Button label={focus?.placeConfigured ? 'Update saved campus' : 'Use current location as campus'} variant="secondary" disabled={!nativeAvailable || placeBusy} onPress={() => void updatePlace(true)} />
-            {focus?.placeConfigured ? <Button label="Remove saved campus" variant="ghost" disabled={placeBusy} onPress={() => void updatePlace(false)} /> : null}
-            {placeMessage ? <Text variant="callout" tone="secondary" accessibilityLiveRegion="polite">{placeMessage}</Text> : null}
-          </View>
-        </Card>
-      </Reveal>
+              );
+            })}
+            <View style={{ gap: space[3] }}>
+              <Text variant="callout" tone="secondary">Save your campus while you’re there. The saved place stays on this phone.</Text>
+              <Button label={focus?.placeConfigured ? 'Update saved campus' : 'Use current location as campus'} variant="secondary" disabled={!nativeAvailable || placeBusy} onPress={() => void updatePlace(true)} />
+              {focus?.placeConfigured ? <Button label="Remove saved campus" variant="ghost" disabled={placeBusy} onPress={() => void updatePlace(false)} /> : null}
+              {placeMessage ? <Text variant="callout" tone="secondary" accessibilityLiveRegion="polite">{placeMessage}</Text> : null}
+            </View>
+          </Card>
+        </Reveal>
+      </>}
 
-      <SectionHeader title="Focus history" action={undoable ? 'Undo last change' : undefined} onAction={undo} />
-      <Reveal index={3}>
-        <Card>
-          {sorted.length === 0 ? (
-            <EmptyState icon={<BellOff size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />} title="No changes yet" body="Only sessions started by Attune can be undone." />
-          ) : (
-            <View>
-              <View style={{ position: 'absolute', left: space[4], top: space[2], bottom: space[2], width: 1, backgroundColor: c.border }} />
-              {sorted.slice(0, 12).map((e, i) => {
-                const meta = EVENT[e.action];
-                const Icon = meta.icon;
-                return (
-                  <View key={e.id} accessible style={{ flexDirection: 'row', gap: space[4], paddingBottom: i === Math.min(sorted.length, 12) - 1 ? 0 : space[6] }}>
-                    <View style={{ width: space[7], height: space[7], borderRadius: radius.pill, backgroundColor: e.action === 'dnd_on' ? a.soft : c.surfaceRaised, borderWidth: 1, borderColor: c.surface, alignItems: 'center', justifyContent: 'center' }}>
-                      <Icon size={control.iconSmall} color={e.action === 'dnd_on' ? a.text : c.textSecondary} strokeWidth={control.stroke} />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], justifyContent: 'space-between' }}>
-                        <Text variant="calloutMedium" style={{ flexShrink: 1 }}>{meta.label}</Text>
-                        <Text variant="numeral" tone="tertiary">
-                          {clock(e.at)}
+      {panel === 'history' && <>
+        <SectionHeader title="Focus history" action={undoable ? 'Undo last change' : undefined} onAction={undo} />
+        <Reveal index={3}>
+          <Card>
+            {sorted.length === 0 ? (
+              <EmptyState icon={<BellOff size={control.iconLarge} color={a.text} strokeWidth={control.stroke} />} title="No changes yet" body="Only sessions started by Attune can be undone." />
+            ) : (
+              <View>
+                <View style={{ position: 'absolute', left: space[4], top: space[2], bottom: space[2], width: 1, backgroundColor: c.border }} />
+                {sorted.slice(0, 12).map((e, i) => {
+                  const meta = EVENT[e.action];
+                  const Icon = meta.icon;
+                  return (
+                    <View key={e.id} accessible style={{ flexDirection: 'row', gap: space[4], paddingBottom: i === Math.min(sorted.length, 12) - 1 ? 0 : space[6] }}>
+                      <View style={{ width: space[7], height: space[7], borderRadius: radius.pill, backgroundColor: e.action === 'dnd_on' ? a.soft : c.surfaceRaised, borderWidth: 1, borderColor: c.surface, alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon size={control.iconSmall} color={e.action === 'dnd_on' ? a.text : c.textSecondary} strokeWidth={control.stroke} />
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[2], justifyContent: 'space-between' }}>
+                          <Text variant="calloutMedium" style={{ flexShrink: 1 }}>{meta.label}</Text>
+                          <Text variant="numeral" tone="tertiary">
+                            {clock(e.at)}
+                          </Text>
+                        </View>
+                        <Text variant="callout" tone="secondary">
+                          {focusReason(e.reason)}
                         </Text>
                       </View>
-                      <Text variant="callout" tone="secondary">
-                        {focusReason(e.reason)}
-                      </Text>
                     </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-          {undoable && (
-            <PressableScale onPress={undo} haptics={false} accessibilityLabel="Undo last change" style={{ flexDirection: 'row', alignItems: 'center', gap: space[2], marginTop: space[6], alignSelf: 'flex-start', minHeight: control.touchTarget, paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radius.pill, backgroundColor: c.surfaceRaised }}>
-              <Undo2 size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />
-              <Text variant="calloutMedium">Undo last change</Text>
-            </PressableScale>
-          )}
-        </Card>
-      </Reveal>
+                  );
+                })}
+              </View>
+            )}
+            {undoable && (
+              <PressableScale onPress={undo} haptics={false} accessibilityLabel="Undo last change" style={{ flexDirection: 'row', alignItems: 'center', gap: space[2], marginTop: space[6], alignSelf: 'flex-start', minHeight: control.touchTarget, paddingVertical: space[3], paddingHorizontal: space[4], borderRadius: radius.pill, backgroundColor: c.surfaceRaised }}>
+                <Undo2 size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />
+                <Text variant="calloutMedium">Undo last change</Text>
+              </PressableScale>
+            )}
+          </Card>
+        </Reveal>
+      </>}
 
-      <PrivacyCard
-        senses="Reviewed class times, calendar availability, activity, recent app context, the campus you save, and your DND choices."
-        stays="Timetable and personal training data stay in encrypted storage on this phone. Use Delete Focus data above to remove them."
-        never="Your timetable, images, calendar and app context are not uploaded. Temporary import copies are discarded. Google’s OCR SDK may send usage/performance metrics, never the timetable content."
-      />
+      <FeatureMenu label="Smart Focus options" open={menuOpen} onClose={closeMenu}>
+        <Row title="Do Not Disturb access" onPress={() => { closeMenu(); grant(); }} />
+        <Row title="Warning notifications" onPress={() => { closeMenu(); void repairWarning(); }} />
+        <Row title="Timetable and learning" onPress={() => { closeMenu(); setPanel('settings'); }} />
+        <Row title="Privacy" last onPress={() => {
+          closeMenu();
+          Alert.alert('Smart Focus privacy', 'Timetable and learning data are encrypted on this phone. Google’s OCR SDK may send performance metrics. Clear your Focus data in Settings.');
+        }} />
+      </FeatureMenu>
     </Screen>
   );
 }

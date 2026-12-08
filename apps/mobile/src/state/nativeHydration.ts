@@ -302,18 +302,7 @@ function applyNativeState(
   applyAttentionSnapshot = true,
   applyInboxSnapshot = true,
 ) {
-  const ambientMap = asMap(snapshot.ambient);
-  const latestAmbient = asNumber(ambientMap.lastDb) === undefined
-    ? null
-    : {
-        at: Date.now(),
-        db: asNumber(ambientMap.lastDb) ?? 0,
-        environment: normalizeEnvironment(ambientMap.environment),
-        ringVolume: normalizeRingVolume(ambientMap.ringVolume),
-        source: asString(ambientMap.source),
-        confidence: asNumber(ambientMap.confidence) ?? null,
-        reason: asString(ambientMap.lastReason),
-      };
+  const latestAmbient = mapAmbientSample(asMap(asMap(snapshot.ambient).lastSample) as AmbientSampleEvent);
   setState((state) => {
     const permissions = mapPermissionTruth(snapshot, state.permissions);
     const focus = mapFocusStatus(snapshot.focus);
@@ -380,11 +369,8 @@ function applyNativeState(
       attentionLive: !enabled.attention ? null : applyAttentionSnapshot
         ? withAttentionDisplayGrace(mapAttentionLive(asMap(snapshot.attention)), state.attentionLive)
         : state.attentionLive,
-      volume: nativeAmbient.length > 0
-        ? nativeAmbient.reduce(appendVolumeSample, state.volume)
-        : latestAmbient
-          ? appendVolumeSample(state.volume, latestAmbient)
-          : state.volume,
+      volume: [...nativeAmbient, ...(latestAmbient ? [latestAmbient] : [])]
+        .reduce(appendVolumeSample, state.volume),
     };
   });
 }

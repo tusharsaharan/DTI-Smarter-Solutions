@@ -29,11 +29,25 @@ class HinglishTokenLearnerTest {
   fun learnerProvidesHinglishContextAndPreservesVariants() {
     val learner = HinglishTokenLearner()
     learner.restore(mapOf("nahi" to 4, "nhi" to 3, "achha" to 2))
+    learner.learnPhrase("mujhe ghar jaana")
+    learner.learnPhrase("mujhe ghar jana")
 
     val suggestions = learner.contextualSuggestions("mujhe ghar", "", 5)
 
     assertTrue(suggestions.any { it.token == "jaana" })
     assertTrue(suggestions.any { it.token == "jana" })
+  }
+
+  @Test
+  fun contextKeepsTheCurrentSentenceAndExcludesTheUnfinishedWord() {
+    assertEquals(
+      HinglishContext(listOf("bhai", "mai", "kal"), "aa"),
+      HinglishContext.from("Ignore this! Bhai mai kal Aa", "Aa")
+    )
+    assertEquals(
+      HinglishContext(listOf("karne", "ke"), ""),
+      HinglishContext.from("karne ke ", "")
+    )
   }
 
   @Test

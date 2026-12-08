@@ -38,7 +38,7 @@ data class AmbientClassification(
   val confidence: Float,
   val reason: String,
   val source: String = "microphone_acoustic_features",
-  val backgroundObservable: Boolean = true
+  val sustainedDb: Float = backgroundDb
 ) {
   fun toMap(): Map<String, Any?> = mapOf(
     "backgroundDb" to backgroundDb,
@@ -59,13 +59,12 @@ private data class FrameFeatures(
 
 private data class SpectrumFeatures(
   val lowRatio: Float,
-  val voiceRatio: Float,
+  val midRatio: Float,
   val highRatio: Float,
-  val harmonicity: Float
 )
 
 /**
- * Small, deterministic acoustic front-end for the one-second microphone window.
+ * Small, deterministic acoustic front-end for short microphone windows.
  *
  * This follows the useful part of a hands-free/noise-suppression pipeline without pretending a
  * phone with one exported channel can do speaker identification: short-time voice activity,
@@ -114,19 +113,6 @@ object AmbientAcousticClassifier {
       )
     }
 
-    val clippedSamples = samples.count { it >= 32_760 || it <= -32_760 }
-    if (clippedSamples > samples.size / 100 || samples.all { it == samples[0] }) {
-      return AmbientClassification(
-        backgroundDb = 0f,
-        environment = "unknown",
-        speechDetected = false,
-        protectedContext = context.protectsSpeech,
-        confidence = 0f,
-        reason = if (clippedSamples > samples.size / 100) "microphone_clipping" else "microphone_signal_flat",
-        backgroundObservable = false
-      )
-    }
-
     val loudFrames = frames.filter { it.db >= 35f }
     val voicedFrames = loudFrames.filter { isSpeechLike(it) }
     val speechRatio = voicedFrames.size.toFloat() / frames.size.toFloat()
@@ -139,35 +125,48 @@ object AmbientAcousticClassifier {
     val nonVoiceFrames = frames.filterNot { isSpeechLike(it) }
     val floorFrames = nonVoiceFrames.ifEmpty { frames }
     val rawBackgroundDb = percentile(floorFrames.map { it.db }, 0.25f)
-    // Preserve the legacy display scale, but never use a speech-dominated window to change volume.
+    // If the entire second is a stable voice, the true room floor is unobservable. Treat it as
+    // quiet rather than using the voice peak to make the ringer louder; later windows can recover
+    // as soon as non-speech evidence appears.
     val speechDominatesWindow = speechDetected && voicedFrames.size >= frames.size / 2 && nonVoiceFrames.size < 3
-    val backgroundDb = if (speechDominatesWindow) {
-      min(rawBackgroundDb, QUIET_DB - 1f)
-    } else {
-      rawBackgroundDb
+    val frameLevels = frames.map { it.db }
+    val overallDb = percentile(frameLevels, 0.75f)
+    val steadyDb = percentile(frameLevels, 0.25f)
+    val spectra = spectrumWindows(samples, sampleRate)
+    val lowRatio = spectra.map { it.lowRatio }.average()
+    val highRatio = spectra.map { it.highRatio }.average()
+    // Music with vocals often looks voiced. Look for bass and treble that persist across the
+    // window, even between louder frames, before using the overall sound as a background floor.
+    val steadyMusic = speechDetected && steadyDb >= CONVERSATION_DB && overallDb - steadyDb <= 8f &&
+      spectra.count { it.lowRatio >= 0.08f && it.midRatio >= 0.12f && it.highRatio >= 0.02f } >= 3
+    val backgroundDb = when {
+      steadyMusic -> steadyDb
+      speechDominatesWindow -> min(rawBackgroundDb, QUIET_DB - 1f)
+      else -> rawBackgroundDb
     }
-    val overallDb = percentile(frames.map { it.db }, 0.75f)
-    val spectrum = spectrumFeatures(samples, sampleRate)
-    val stableHarmonicSignal = spectrum.harmonicity >= 0.56f && spectrum.voiceRatio >= 0.38f
 
     val environment: String
     val kindReason: String
     when {
+      steadyMusic -> {
+        environment = "music"
+        kindReason = "sustained_music_estimate"
+      }
       // Calendar/Focus is the strongest available explanation for a single lecturer or presenter.
       // We do not need (and must not attempt) to recognize that person's voice.
       speechDetected && context.protectsSpeech && backgroundDb < STREET_DB -> {
         environment = "quiet"
         kindReason = "speech_masked_in_protected_context"
       }
+      speechDominatesWindow -> {
+        environment = "conversation"
+        kindReason = "speech_background_unavailable"
+      }
       backgroundDb < QUIET_DB -> {
         environment = "quiet"
         kindReason = if (speechDetected) "speech_masked_from_quiet_floor" else "low_background_floor"
       }
-      stableHarmonicSignal && overallDb >= CONVERSATION_DB -> {
-        environment = "music"
-        kindReason = "stable_harmonic_spectrum"
-      }
-      backgroundDb >= TRANSIT_DB && spectrum.lowRatio >= 0.28f -> {
+      backgroundDb >= TRANSIT_DB && lowRatio >= 0.28 -> {
         environment = "transit"
         kindReason = "high_low_frequency_background"
       }
@@ -177,7 +176,7 @@ object AmbientAcousticClassifier {
       }
       backgroundDb >= STREET_DB -> {
         environment = "street"
-        kindReason = if (spectrum.highRatio >= 0.24f) "broadband_high_frequency_background" else "elevated_background_floor"
+        kindReason = if (highRatio >= 0.24) "broadband_high_frequency_background" else "elevated_background_floor"
       }
       backgroundDb >= CONVERSATION_DB -> {
         environment = "conversation"
@@ -210,19 +209,17 @@ object AmbientAcousticClassifier {
       protectedContext = context.protectsSpeech,
       confidence = confidence,
       reason = kindReason,
-      backgroundObservable = !speechDominatesWindow
+      sustainedDb = steadyDb
     )
   }
 
   private fun frameFeatures(samples: ShortArray, start: Int, end: Int, sampleRate: Int): FrameFeatures {
     var sumSquares = 0.0
-    var sum = 0.0
     var crossings = 0
     var previous = samples[start].toFloat()
     for (index in start until end) {
       val value = samples[index].toDouble() / Short.MAX_VALUE.toDouble()
       sumSquares += value * value
-      sum += value
       if (index > start) {
         val current = samples[index].toFloat()
         if ((current >= 0f && previous < 0f) || (current < 0f && previous >= 0f)) crossings += 1
@@ -230,8 +227,7 @@ object AmbientAcousticClassifier {
       }
     }
     val count = (end - start).coerceAtLeast(1)
-    val mean = sum / count
-    val rms = sqrt((sumSquares / count - mean * mean).coerceAtLeast(0.0)).coerceAtLeast(1e-7)
+    val rms = sqrt(sumSquares / count).coerceAtLeast(1e-7)
     val db = (20.0 * kotlin.math.log10(rms) + 90.0).toFloat()
     val zcr = crossings.toFloat() / (count - 1).coerceAtLeast(1).toFloat()
     val periodicity = autocorrelationPeak(samples, start, end, sampleRate)
@@ -269,36 +265,39 @@ object AmbientAcousticClassifier {
     return best.coerceIn(0.0, 1.0).toFloat()
   }
 
-  private fun spectrumFeatures(samples: ShortArray, sampleRate: Int): SpectrumFeatures {
-    val frequencies = intArrayOf(125, 250, 500, 1_000, 2_000, 3_000, 4_000, 6_000)
-    val energies = frequencies.map { frequency -> goertzelEnergy(samples, sampleRate, frequency) }
-    val total = energies.sum().coerceAtLeast(1e-9)
-    val low = energies[0] + energies[1]
-    val voice = energies[2] + energies[3] + energies[4] + energies[5]
-    val high = energies[6] + energies[7]
-    val harmonicity = energies.maxOrNull()?.div(total)?.coerceIn(0.0, 1.0) ?: 0.0
-    return SpectrumFeatures(
-      lowRatio = (low / total).toFloat(),
-      voiceRatio = (voice / total).toFloat(),
-      highRatio = (high / total).toFloat(),
-      harmonicity = harmonicity.toFloat()
-    )
+  private fun spectrumWindows(samples: ShortArray, sampleRate: Int): List<SpectrumFeatures> {
+    val length = (sampleRate / 40).coerceIn(80, 512)
+    if (samples.size < length * 4) return emptyList()
+    val band = 1..min(length / 2 - 1, (6_000L * length / sampleRate).toInt())
+    val taper = DoubleArray(length) { 0.5 - 0.5 * cos(2.0 * Math.PI * it / (length - 1)) }
+    val coefficients = band.map { 2.0 * cos(2.0 * Math.PI * it / length) }
+    return List(4) { window ->
+      val start = (samples.size * (2 * window + 1) / 8 - length / 2).coerceIn(0, samples.size - length)
+      val frame = DoubleArray(length) { samples[start + it] * taper[it] / Short.MAX_VALUE }
+      var low = 0.0
+      var mid = 0.0
+      var high = 0.0
+      for (bin in band) {
+        val frequency = bin.toLong() * sampleRate / length
+        val energy = goertzelEnergy(frame, coefficients[bin - 1])
+        when {
+          frequency < 320 -> low += energy
+          frequency < 3_000 -> mid += energy
+          else -> high += energy
+        }
+      }
+      val total = (low + mid + high).coerceAtLeast(1e-9)
+      SpectrumFeatures((low / total).toFloat(), (mid / total).toFloat(), (high / total).toFloat())
+    }
   }
 
-  private fun goertzelEnergy(samples: ShortArray, sampleRate: Int, frequency: Int): Double {
-    if (frequency >= sampleRate / 2) return 0.0
-    val coefficient = 2.0 * cos(2.0 * Math.PI * frequency.toDouble() / sampleRate.toDouble())
+  private fun goertzelEnergy(samples: DoubleArray, coefficient: Double): Double {
     var q1 = 0.0
     var q2 = 0.0
-    // A bounded stride keeps the one-second sample cheap on lower-end phones while retaining the
-    // relative band shape needed for the scene decision.
-    val stride = max(1, samples.size / 4_000)
-    var index = 0
-    while (index < samples.size) {
-      val q0 = coefficient * q1 - q2 + samples[index].toDouble() / Short.MAX_VALUE.toDouble()
+    for (sample in samples) {
+      val q0 = coefficient * q1 - q2 + sample
       q2 = q1
       q1 = q0
-      index += stride
     }
     return (q1 * q1 + q2 * q2 - coefficient * q1 * q2).coerceAtLeast(0.0)
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attentionDisplayLabel, expireAttentionLive, mapAttentionHistory, mapAttentionLive, summarizeAttention } from './attentionContract';
+import { attentionDisplayLabel, expireAttentionLive, mapAttentionHistory, mapAttentionLive, motionDisplayLabel, summarizeAttention } from './attentionContract';
 
 describe('attention measurement presentation', () => {
   it('discloses history storage failures without changing fresh attention evidence', () => {
@@ -153,6 +153,21 @@ describe('attention measurement presentation', () => {
     expect(expireAttentionLive(live, 2500).motionEstimate).toBeUndefined();
     expect(attentionDisplayLabel(expireAttentionLive(live, 2500))).toBe('Likely looking at screen');
     expect(mapAttentionLive({ ...camera, motionEstimate: { ...estimate, validUntilMs: 3500 } }, 1600).motionEstimate).toBeUndefined();
+  });
+  it('shows the tested reading angles without turning orientation into attended time', () => {
+    const record = { source: 'sensor_fusion', label: 'UNKNOWN', timestampMs: 1000, validUntilMs: 3000 };
+    for (const tiltDegrees of [52, 68, 124]) {
+      const live = mapAttentionLive({ ...record, motion: {
+        reliable: true, postureReliable: true, posture: tiltDegrees === 68 ? 'upright' : 'tilted', tiltDegrees,
+      } }, 1500);
+      expect(motionDisplayLabel(live)).toBe(`Reading angle · ${tiltDegrees}°`);
+      expect(live.label).toBe('Attention uncertain');
+      expect(motionDisplayLabel(expireAttentionLive(live, 3000))).toBe('Waiting for motion');
+    }
+    const flat = mapAttentionLive({ ...record, motion: {
+      reliable: true, postureReliable: true, posture: 'face_up', tiltDegrees: 9,
+    } }, 1500);
+    expect(motionDisplayLabel(flat)).toBe('Flat, screen facing up');
   });
   it('never treats raw camera frames or foreground-only usage as attention', () => {
     for (const source of ['camera_frame', 'usage_stats', undefined]) {

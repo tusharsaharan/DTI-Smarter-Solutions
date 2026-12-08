@@ -9,6 +9,65 @@ class AttentionMotionClassifierTest {
   private val classifier = SensorAttentionClassifier()
 
   @Test
+  fun pocketEstimateNeedsSustainedDarknessAndProximityEvenWithAFaceDownTilt() {
+    val reducer = AttentionMotionReducer()
+    reducer.ambientLightReceipt(0, 3f)
+    repeat(8) { reducer.rotationVectorGravity(it * 200L, 0f, 0.85f, -9.77f) }
+    assertFalse(reducer.snapshot(1_400, true).pocketLikely)
+
+    reducer.proximityReceipt(1_400, true)
+    assertFalse(reducer.snapshot(2_899, true).pocketLikely)
+    val pocket = reducer.snapshot(2_900, true)
+    assertTrue(pocket.pocketLikely)
+    assertEquals("pocket_or_covered_estimate", classifier.classify(pocket).reason)
+    assertFalse(reducer.snapshot(2_900, false).pocketLikely)
+
+    reducer.ambientLightReceipt(3_000, 25f)
+    assertFalse(reducer.snapshot(3_000, true).pocketLikely)
+    reducer.ambientLightReceipt(3_050, 2f)
+    reducer.proximityReceipt(3_100, false)
+    reducer.rotationVectorGravity(3_200, 0f, 0.85f, -9.77f)
+    assertFalse(reducer.snapshot(4_600, true).pocketLikely)
+    reducer.reset()
+    assertFalse(reducer.snapshot(4_600, true).pocketLikely)
+  }
+
+  @Test
+  fun fusedRotationStillReportsPostureWhenRawAccelerationIsUnreliable() {
+    val reducer = AttentionMotionReducer()
+    repeat(6) { reducer.rotationVectorGravity(it * 200L, 0f, 1.45f, 9.70f) }
+    reducer.invalidateAccelerometer()
+    assertEquals(AttentionDevicePosture.FACE_UP, reducer.snapshot(1_000L, true).posture)
+
+    reducer.rotationVectorGravity(1_200L, 0f, 7.73f, 6.04f)
+    assertEquals(AttentionDevicePosture.UNKNOWN, reducer.snapshot(1_200L, true).posture)
+    repeat(5) { reducer.rotationVectorGravity(1_400L + it * 200L, 0f, 7.73f, 6.04f) }
+    val held = reducer.snapshot(2_200L, true)
+    assertEquals(AttentionDevicePosture.TILTED, held.posture)
+    assertEquals("android_game_rotation", held.gravitySource)
+    assertEquals(52f, held.tiltDegrees!!, 1f)
+    assertFalse(held.still)
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(held).label)
+
+    repeat(6) { reducer.rotationVectorGravity(2_400L + it * 200L, 0f, 1.47f, 9.70f) }
+    assertEquals(AttentionDevicePosture.FACE_UP, reducer.snapshot(3_400L, true).posture)
+    assertFalse(reducer.snapshot(5_401L, true).reliable)
+    assertFalse(reducer.snapshot(3_400L, false).postureReliable)
+  }
+
+  @Test
+  fun rotationOnlyDoesNotCountFaceDownAsPassive() {
+    val reducer = AttentionMotionReducer()
+    repeat(7) { reducer.rotationVectorGravity(it * 200L, 0f, 0f, -9.81f) }
+    val snapshot = reducer.snapshot(1_200L, true)
+    assertEquals(AttentionDevicePosture.FACE_DOWN, snapshot.posture)
+    assertFalse(snapshot.faceDown)
+    assertEquals(AttentionLabel.UNKNOWN, classifier.classify(snapshot).label)
+    reducer.reset()
+    assertFalse(reducer.snapshot(1_200L, true).postureReliable)
+  }
+
+  @Test
   fun motionNeverProvesAttentionAndStillnessDoesNotMeanLookingAway() {
     listOf(
       AttentionMotionSnapshot(reliable = true, fresh = true, still = true),

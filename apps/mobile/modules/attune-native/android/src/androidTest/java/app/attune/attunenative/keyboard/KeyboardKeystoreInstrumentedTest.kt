@@ -15,6 +15,20 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class KeyboardKeystoreInstrumentedTest {
   @Test
+  fun aSaveQueuedBeforeClearingCannotRestoreDeletedTokens() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val store = EncryptedTokenLearnerStore(context)
+    val learner = HinglishTokenLearner().also { it.learn("kal viva") }
+    val beforeClear = store.currentRevision()
+    assertTrue(EncryptedTokenLearnerStore(context).clear())
+
+    store.save(learner, beforeClear)
+    val reloaded = HinglishTokenLearner()
+    store.load(reloaded)
+    assertEquals(0, reloaded.tokenCount())
+  }
+
+  @Test
   fun encryptedTokenStoreRoundTripsAndRecoversFromCorruption() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val store = EncryptedTokenLearnerStore(context)

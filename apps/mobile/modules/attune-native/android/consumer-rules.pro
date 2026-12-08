@@ -1,3 +1,5 @@
+-keep class com.wasimaster.wmkeyboard.core.prediction.PredictionNative { *; }
+
 # Stable local history schema (Gson 2.8.9 uses reflective field names and generic signatures).
 -keepattributes Signature
 -keep class com.google.gson.reflect.TypeToken { *; }

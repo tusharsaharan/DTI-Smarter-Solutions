@@ -25,7 +25,8 @@ data class AttentionMotionSnapshot(
   val proximityKnown: Boolean = false,
   val gyroscopeSampledAtElapsedMs: Long = -1L,
   internal val accelerometerMoving: Boolean = moving && !gyroscopeFresh,
-  internal val gyroscopeMoving: Boolean = moving && gyroscopeFresh
+  internal val gyroscopeMoving: Boolean = moving && gyroscopeFresh,
+  val pocketLikely: Boolean = false
 ) {
   /** Expire derived labels together with their evidence, including camera-side consumers. */
   fun atTime(nowElapsedMs: Long): AttentionMotionSnapshot {
@@ -70,6 +71,7 @@ data class AttentionMotionSnapshot(
     "gyroscopeFresh" to gyroscopeFresh,
     "gyroscopeSampledAtElapsedMs" to gyroscopeSampledAtElapsedMs.takeIf { it >= 0L },
     "proximityKnown" to proximityKnown,
+    "pocketLikely" to pocketLikely,
     "limitation" to "motion_estimate_not_gaze"
   )
 }
@@ -93,6 +95,7 @@ class AttentionMotionReducer {
   private data class Gravity(val at: Long, val x: Float, val y: Float, val z: Float)
   private val acceleration = ArrayDeque<Acceleration>()
   private val posture = AttentionDevicePostureEstimator()
+  private val rotationPosture = AttentionDevicePostureEstimator()
   private var filteredGravity: Gravity? = null
   private var latestAcceleration: Gravity? = null
   private var nativeGravity: Gravity? = null
@@ -100,21 +103,34 @@ class AttentionMotionReducer {
   private var rotationRate = 0f
   private var nearSince: Long? = null
   private var proximityAt = -1L
+  private var lightAt = -1L
+  private var darkSince: Long? = null
 
   fun reset() {
     resetMotion()
+    rotationPosture.reset()
     invalidateProximity()
+    lightAt = -1L
+    darkSince = null
   }
 
   /** A primary sensor gap/failure is not a new proximity registration session. */
   fun resetMotion() {
+    invalidateAccelerometer()
+    invalidateGyroscope()
+  }
+
+  /** Withdraw primary posture without discarding the fused rotation stream. */
+  fun invalidateAccelerometer() {
     acceleration.clear()
     filteredGravity = null
     latestAcceleration = null
     nativeGravity = null
     posture.reset()
-    gyroAt = -1L
-    rotationRate = 0f
+  }
+
+  fun rotationVectorGravity(atElapsedMs: Long, x: Float, y: Float, z: Float) {
+    rotationPosture.observe(atElapsedMs, x, y, z, "android_game_rotation")
   }
 
   fun accelerometer(atElapsedMs: Long, x: Float, y: Float, z: Float) {
@@ -213,13 +229,26 @@ class AttentionMotionReducer {
     } else nearSince = null
   }
 
+  internal fun ambientLightReceipt(atElapsedMs: Long, lux: Float) {
+    if (atElapsedMs < 0L || atElapsedMs < lightAt || !lux.isFinite() || lux < 0f) return
+    lightAt = atElapsedMs
+    if (lux >= 12f) darkSince = null
+    else if (lux <= 5f && darkSince == null) darkSince = atElapsedMs
+  }
+
+  private fun pocketLikely(now: Long): Boolean {
+    val near = nearSince ?: return false
+    val dark = darkSince ?: return false
+    // Both on-change readings must stay asserted through the dwell in this screen-on session.
+    return now >= maxOf(proximityAt, lightAt) && now - maxOf(near, dark) >= 1_500L
+  }
+
   fun snapshot(nowElapsedMs: Long, screenOn: Boolean): AttentionMotionSnapshot {
     val last = acceleration.lastOrNull()
     val fresh = last != null && nowElapsedMs >= last.at && nowElapsedMs - last.at <= FRESHNESS_MS
     val reliable = fresh && acceleration.size >= 3 && last!!.at - acceleration.first().firstAt >= STARTUP_MS
-    if (!screenOn || !reliable) return AttentionMotionSnapshot(
-      screenOn = screenOn, sampledAtElapsedMs = last?.at ?: 0L, reliable = false, fresh = fresh
-    )
+    if (!screenOn) return AttentionMotionSnapshot(screenOn = false, sampledAtElapsedMs = last?.at ?: 0L)
+    if (!reliable) return rotationSnapshot(nowElapsedMs, last?.at ?: 0L, fresh)
     // Recent movement must not poison stillness for the whole posture/startup window.
     val recent = acceleration.filter { it.at >= last!!.at - MOTION_WINDOW_MS }
     val meanX = recent.map { it.x / it.count }.average()
@@ -276,7 +305,38 @@ class AttentionMotionReducer {
       gyroscopeSampledAtElapsedMs = gyroAt,
       accelerometerMoving = variance > 0.64,
       gyroscopeMoving = rotationRate > 0.3f,
-      proximityKnown = proximityAt >= 0L && nowElapsedMs >= proximityAt
+      proximityKnown = proximityAt >= 0L && nowElapsedMs >= proximityAt,
+      pocketLikely = pocketLikely(nowElapsedMs)
+    )
+  }
+
+  private fun rotationSnapshot(now: Long, lastAccelerationAt: Long, accelerationFresh: Boolean): AttentionMotionSnapshot {
+    val orientation = rotationPosture.snapshot(now)
+    if (!orientation.reliable) {
+      return AttentionMotionSnapshot(sampledAtElapsedMs = lastAccelerationAt, fresh = accelerationFresh)
+    }
+    val gyroFresh = gyroAt >= 0L && now >= gyroAt && now - gyroAt <= FRESHNESS_MS
+    val rotating = gyroFresh && rotationRate > 0.3f
+    val proximityKnown = proximityAt >= 0L && now >= proximityAt
+    return AttentionMotionSnapshot(
+      sampledAtElapsedMs = orientation.sampledAtElapsedMs,
+      reliable = true,
+      fresh = true,
+      // A fused orientation gives tilt. It does not measure translation, stillness or gaze.
+      moving = rotating,
+      proximityNear = proximityKnown && nearSince?.let { now - it >= 1_000L } == true,
+      proximityKnown = proximityKnown,
+      heldOrientation = orientation.posture == AttentionDevicePosture.UPRIGHT || orientation.posture == AttentionDevicePosture.TILTED,
+      faceUp = orientation.posture == AttentionDevicePosture.FACE_UP,
+      posture = orientation.posture,
+      postureReliable = true,
+      postureSampledAtElapsedMs = orientation.sampledAtElapsedMs,
+      tiltDegrees = orientation.tiltDegrees,
+      gravitySource = orientation.source,
+      gyroscopeFresh = gyroFresh,
+      gyroscopeSampledAtElapsedMs = gyroAt,
+      gyroscopeMoving = rotating,
+      pocketLikely = pocketLikely(now)
     )
   }
 
@@ -302,6 +362,7 @@ class SensorAttentionClassifier {
     if (!snapshot.reliable || !snapshot.fresh) {
       return AttentionClassification(AttentionLabel.UNKNOWN, 0f, "sensor_fusion", "motion_unavailable_or_stale")
     }
+    if (snapshot.pocketLikely) return AttentionClassification(AttentionLabel.PASSIVE, 0.75f, "sensor_fusion", "pocket_or_covered_estimate")
     if (snapshot.faceDown) return AttentionClassification(AttentionLabel.PASSIVE, 0.8f, "sensor_fusion", "face_down_estimate_not_gaze")
     if (snapshot.proximityNear) return AttentionClassification(AttentionLabel.PASSIVE, 0.65f, "sensor_fusion", "covered_screen_estimate_not_gaze")
     if (recentInteraction) return AttentionClassification(AttentionLabel.ATTENDED, 0.45f, "sensor_fusion", "recent_interaction_estimate_not_gaze")

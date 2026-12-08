@@ -7,7 +7,8 @@ license boundary before any model or fork is bundled.
 |---|---|---|
 | Expo Modules API | Kotlin-to-React-Native bridge | Used through the local `@attune/native` module |
 | Android `NotificationListenerService` / `NotificationManager` | Real notification access and DND policy | Native platform APIs |
-| Android `InputMethodService` | Real Attune system keyboard | Native platform API; keyboard model is product code |
+| Android `InputMethodService` | Real Attune system keyboard | Native platform API |
+| [WM Keyboard](https://github.com/wasi-master/wmkeyboard/tree/v0.6.8) and its [Roman Hinglish context model](https://huggingface.co/wasi-master/wmkeyboard-context-models) | On-device next-word prediction and context-ranked completions | MIT app engine and model weights. Attune uses the upstream JNI engine and the model's built-in vocabulary. See the bundled `keyboard_prediction` notices for artifacts and credits. |
 | Android `UsageStatsManager` | Usage-only screen-time baseline | Native platform API |
 | Android Storage Access Framework / `PdfRenderer` / `AlarmManager` | Local timetable selection, PDF-page rendering and background Focus wake-ups | Native platform APIs |
 | Google Play services Activity Recognition Transition API | Low-power activity enter/exit signals for Smart Focus | Pinned `com.google.android.gms:play-services-location:21.4.0`; proprietary Google Play services SDK |

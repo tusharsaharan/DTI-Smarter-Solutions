@@ -1,5 +1,7 @@
 package app.attune.attunenative.ambient
 
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 data class AmbientVolumeConfig(
@@ -8,7 +10,7 @@ data class AmbientVolumeConfig(
   /** Compatibility defaults for callers that do not have an AudioManager range. */
   val minVolume: Int = 2,
   val maxVolume: Int = 12,
-  val hysteresisDb: Float = 3f,
+  val hysteresisDb: Float = 10f,
   val enabled: Boolean = true
 )
 
@@ -55,35 +57,14 @@ data class AmbientVolumeDecision(
   )
 }
 
-object AmbientVolumePolicy {
-  /** Speech in a protected context never gets to the AudioManager write boundary. */
-  fun protectSpeech(
-    measured: AmbientVolumeDecision,
-    classification: AmbientClassification,
-    currentVolume: Int
-  ): AmbientVolumeDecision = if (!classification.backgroundObservable) {
-    measured.copy(targetVolume = currentVolume, changed = false, reason = "background_unobservable")
-  } else if (classification.speechDetected && classification.protectedContext) {
-    measured.copy(targetVolume = currentVolume, changed = false, reason = "protected_context_speech")
-  } else {
-    measured
-  }
-}
-
-/** Confirm the same target across independent microphone captures before writing the ringer. */
-class AmbientVolumeConfirmation {
-  private var pending: Pair<Int, Int>? = null
-
-  fun confirm(decision: AmbientVolumeDecision): AmbientVolumeDecision {
-    val target = decision.previousVolume to decision.targetVolume
-    val confirmed = decision.changed && pending == target
-    pending = if (decision.changed && !confirmed) target else null
-    return if (decision.changed && !confirmed) {
-      decision.copy(targetVolume = decision.previousVolume, changed = false, reason = "awaiting_noise_confirmation")
-    } else {
-      decision
-    }
-  }
+/** Return only hardware steps that meet both of the user's percentage limits. */
+internal fun resolveRingerSteps(deviceMin: Int, deviceMax: Int, minFraction: Float, maxFraction: Float): IntRange {
+  val range = (deviceMax - deviceMin).coerceAtLeast(0)
+  // Preference fractions use Float, so nominally exact steps can be off by a few ulps.
+  val epsilon = 0.00001f
+  val min = deviceMin + ceil(range * minFraction - epsilon).toInt()
+  val max = deviceMin + floor(range * maxFraction + epsilon).toInt()
+  return min..max
 }
 
 class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientVolumeConfig()) {
@@ -104,10 +85,10 @@ class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientV
     headphonesConnected: Boolean = false,
     ringerMode: AmbientRingerMode = AmbientRingerMode.NORMAL
   ): AmbientVolumeDecision {
-    val boundedCurrent = currentVolume.coerceIn(minVolume.coerceAtMost(maxVolume), maxVolume.coerceAtLeast(minVolume))
     if (minVolume > maxVolume) {
-      return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "invalid_volume_range")
+      return AmbientVolumeDecision(db, currentVolume, currentVolume, false, "invalid_volume_range")
     }
+    val boundedCurrent = currentVolume.coerceIn(minVolume, maxVolume)
     if (!config.enabled) return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "disabled")
     if (ringerMode != AmbientRingerMode.NORMAL) {
       val reason = when (ringerMode) {
@@ -120,6 +101,9 @@ class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientV
     }
     if (headphonesConnected) return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "headphones_connected")
     if (!db.isFinite()) return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "invalid_db")
+    if (currentVolume !in minVolume..maxVolume) {
+      return AmbientVolumeDecision(db, currentVolume, boundedCurrent, true, "ringer_outside_limits")
+    }
     if (minVolume == maxVolume) return AmbientVolumeDecision(db, boundedCurrent, minVolume, false, "single_volume_step")
     if (config.loudDb <= config.quietDb || config.hysteresisDb < 0f) {
       return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "invalid_curve")
@@ -129,11 +113,10 @@ class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientV
       (maxVolume - minVolume) + minVolume).roundToInt()
       .coerceIn(minVolume, maxVolume)
     val deltaDb = db - dbForVolume(boundedCurrent, minVolume, maxVolume)
-    val halfStepDb = (config.loudDb - config.quietDb) / (2f * (maxVolume - minVolume))
-    if (currentVolume == boundedCurrent && kotlin.math.abs(deltaDb) < halfStepDb + config.hysteresisDb) {
+    if (kotlin.math.abs(deltaDb) < config.hysteresisDb) {
       return AmbientVolumeDecision(db, boundedCurrent, boundedCurrent, false, "within_hysteresis")
     }
-    return AmbientVolumeDecision(db, currentVolume, desired, desired != currentVolume, "ambient_curve")
+    return AmbientVolumeDecision(db, boundedCurrent, desired, desired != boundedCurrent, "ambient_curve")
   }
 
   private fun dbForVolume(volume: Int, minVolume: Int, maxVolume: Int): Float {
@@ -143,7 +126,7 @@ class AmbientVolumeController(private val config: AmbientVolumeConfig = AmbientV
 }
 
 object DecibelMeter {
-  /** Converts a PCM16 window to a relative level with an optional offset. */
+  /** Converts a PCM16 window to calibrated dB SPL. The PCM array is not retained. */
   fun pcm16ToDb(samples: ShortArray, calibrationOffsetDb: Float = 90f): Float {
     if (samples.isEmpty()) return Float.NaN
     var sumSquares = 0.0

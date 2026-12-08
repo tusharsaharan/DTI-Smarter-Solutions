@@ -169,6 +169,7 @@ export interface AttentionLiveStatus {
   confidence: number;
   reason: string;
   phonePosition?: string;
+  phoneTiltDegrees?: number;
   phoneMovement?: string;
   sensorSummary?: string;
   cameraHint?: string;

@@ -53,6 +53,19 @@ export function attentionDisplayLabel(live: AttentionLiveStatus): string {
   return live.cameraUncertain ? UNCERTAIN : 'Camera unavailable';
 }
 
+export function motionDisplayLabel(live: AttentionLiveStatus | null): string {
+  if (!live) return 'Waiting for motion';
+  if (live.label === 'Screen off or locked') return live.label;
+  if (live.motionEstimate && live.motionEstimate.label !== UNCERTAIN) return live.motionEstimate.label;
+  const tilt = live.phoneTiltDegrees;
+  if (tilt !== undefined && tilt >= 45 && tilt <= 135 &&
+    (live.phonePosition === 'Phone upright' || live.phonePosition === 'Phone tilted')) {
+    return `Reading angle · ${tilt}°`;
+  }
+  return live.phonePosition && live.phonePosition !== 'Position unavailable'
+    ? live.phonePosition : live.motionEstimate?.label ?? 'Waiting for motion';
+}
+
 export function expireAttentionLive(live: AttentionLiveStatus, nowMs = Date.now()): AttentionLiveStatus {
   const attentionExpired = live.validUntilMs !== undefined && nowMs >= live.validUntilMs;
   const motionExpired = live.motionValidUntilMs !== undefined ? nowMs >= live.motionValidUntilMs : attentionExpired;
@@ -65,7 +78,7 @@ export function expireAttentionLive(live: AttentionLiveStatus, nowMs = Date.now(
       cameraHint: undefined, validUntilMs: undefined } : {}),
     ...(graceExpired ? { lookingGraceUntilMs: undefined } : {}),
     ...(estimateExpired ? { motionEstimate: undefined } : {}),
-    ...(motionExpired ? { phonePosition: 'Position unavailable', phoneMovement: 'No fresh motion reading',
+    ...(motionExpired ? { phonePosition: 'Position unavailable', phoneTiltDegrees: undefined, phoneMovement: 'No fresh motion reading',
       motionValidUntilMs: undefined } : {}),
   };
 }
@@ -130,6 +143,8 @@ export function mapAttentionLive(record: Record<string, unknown>, nowMs = Date.n
     reason: typeof record.reason === 'string' ? record.reason.replaceAll('_', ' ') : 'No fresh reading',
     phonePosition: motion.postureReliable === true && typeof motion.posture === 'string'
       ? positions[motion.posture] ?? 'Position unavailable' : 'Position unavailable',
+    phoneTiltDegrees: motion.postureReliable === true && typeof motion.tiltDegrees === 'number' &&
+      motion.tiltDegrees >= 0 && motion.tiltDegrees <= 180 ? Math.round(motion.tiltDegrees) : undefined,
     phoneMovement: motion.reliable === true ? motion.moving === true ? 'Moving' : motion.still === true ? 'Still' : 'Movement settling' : 'Motion unavailable',
     sensorSummary: [active.length > 0 ? active.join(' · ') : sensors.state === 'starting' ? 'Motion sensors starting' : 'No active motion sensors',
       historyWarning].filter(Boolean).join(' · '),

@@ -19,6 +19,7 @@ import app.attune.attunenative.attention.AttentionMeasurementRecorder
 import app.attune.attunenative.attention.AttentionSensorRuntime
 import app.attune.attunenative.ambient.AmbientProfileRuntime
 import app.attune.attunenative.ambient.AmbientRuntime
+import app.attune.attunenative.ambient.AmbientRingerCountdown
 import app.attune.attunenative.ambient.AmbientUserSettings
 import app.attune.attunenative.ambient.AmbientUserSettingsStore
 import app.attune.attunenative.ambient.VolumeProfileStore
@@ -72,6 +73,7 @@ class AttuneNativeModule : Module() {
       "onNotificationRanked",
       "onInboxChanged",
       "onAmbientSample",
+      "onAmbientRingerCountdown",
       "onAttentionFrame",
       "onNativeStatusChanged"
     )
@@ -84,7 +86,10 @@ class AttuneNativeModule : Module() {
       GazeCalibrationRuntime.command(requireContext(), action, appContext.currentActivity?.hasWindowFocus() == true)
     }.runOnQueue(Queues.MAIN)
 
-    OnActivityEntersBackground { GazeCalibrationRuntime.interrupt() }
+    OnActivityEntersBackground {
+      GazeCalibrationRuntime.interrupt()
+      AmbientRingerCountdown.live.setAvailable(false)
+    }
 
     AsyncFunction("checkPermission") { permission: String ->
       checkPermission(permission)
@@ -416,18 +421,33 @@ class AttuneNativeModule : Module() {
       stopService(service)
     }
 
+    AsyncFunction("setAmbientCountdownAvailable") { available: Boolean ->
+      AmbientRingerCountdown.live.setAvailable(available)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("showAmbientCountdown") { id: Int ->
+      AmbientRingerCountdown.live.shown(id)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("cancelAmbientCountdown") { id: Int ->
+      AmbientRingerCountdown.live.cancel(id)
+    }.runOnQueue(Queues.MAIN)
+
     OnStartObserving("onNotificationRanked") { beginObserving() }
     OnStartObserving("onInboxChanged") { beginObserving() }
     OnStartObserving("onAmbientSample") { beginObserving() }
+    OnStartObserving("onAmbientRingerCountdown") { beginObserving() }
     OnStartObserving("onAttentionFrame") { beginObserving() }
     OnStartObserving("onNativeStatusChanged") { beginObserving() }
     OnStopObserving("onNotificationRanked") { endObserving() }
     OnStopObserving("onInboxChanged") { endObserving() }
     OnStopObserving("onAmbientSample") { endObserving() }
+    OnStopObserving("onAmbientRingerCountdown") { endObserving() }
     OnStopObserving("onAttentionFrame") { endObserving() }
     OnStopObserving("onNativeStatusChanged") { endObserving() }
 
     OnDestroy {
+      AmbientRingerCountdown.live.setAvailable(false)
       GazeCalibrationRuntime.interrupt()
       timetablePromise.getAndSet(null)?.resolve(mapOf("cancelled" to true))
       // Let in-flight OCR finish before its bitmap is recycled; cancellation must not interrupt
@@ -557,6 +577,7 @@ class AttuneNativeModule : Module() {
       "attentionSensors" to AttentionSensorRuntime.status.toMap(),
       "ambient" to mapOf(
         "running" to AmbientRuntime.running,
+        "lastSample" to AmbientRuntime.lastSample,
         "lastDb" to AmbientRuntime.lastDb,
         "environment" to AmbientRuntime.environment,
         "source" to AmbientRuntime.source,
@@ -718,7 +739,9 @@ class AttuneNativeModule : Module() {
       "camera" -> Intent(context, app.attune.attunenative.attention.AttuneAttentionCameraService::class.java)
       else -> return false
     }
-    return context.stopService(intent)
+    val stopped = context.stopService(intent)
+    // Stopping ambient sensing succeeds even when Android has already stopped the service.
+    return stopped || service.trim().lowercase() in setOf("ambient", "audio", "volume")
   }
 
   private fun refreshAmbientContext(context: Context) {

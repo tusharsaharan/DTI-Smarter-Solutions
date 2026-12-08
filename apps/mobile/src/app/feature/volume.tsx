@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
-import { View, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { Alert, View, useWindowDimensions } from 'react-native';
 import { Canvas, Circle, Path, Skia } from '@shopify/react-native-skia';
-import { Headphones, Minus, Mic, MicOff, Plus, Volume2 } from 'lucide-react-native';
+import { Headphones, Minus, Mic, Plus, Volume2 } from 'lucide-react-native';
 import { control, layout, radius, space, useTheme } from '@/theme';
-import { Card, EmptyState, PressableScale, PrivacyCard, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
+import { Card, EmptyState, PressableScale, Reveal, Row, Screen, SectionHeader, Sparkline, Switch, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
+import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
+import { FeaturePanelButtons, type FeaturePanel } from '@/components/FeaturePanelButtons';
 import { AmbientProfiles } from '@/components/AmbientProfiles';
+import { AmbientRingerCountdown } from '@/components/AmbientRingerCountdown';
 import { useAttune } from '@/state/store';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
 import { haptic } from '@/lib/haptics';
@@ -27,26 +31,35 @@ const DB_HI = 90;
 const mic = permissionList.find((p) => p.key === 'microphone')!;
 const warnings = permissionList.find((p) => p.key === 'postNotifications')!;
 
-function ambientStatus(sample: { reason?: string; confidence?: number | null; source?: string }) {
+function ambientStatus(sample: { reason?: string; source?: string }) {
   const reason = sample.reason ?? '';
-  const voiceMasked = reason.includes('speech_masked') || reason.includes('protected_context_speech');
-  const confidence = typeof sample.confidence === 'number' ? ` · ${Math.round(sample.confidence * 100)}% evidence confidence` : '';
-  if (voiceMasked) return `Speech detected · using the non-speech background floor${confidence}`;
-  if (reason.includes('low_background_floor')) return `Background noise only${confidence}`;
-  if (sample.source === 'microphone_acoustic_features' || sample.source === 'microphone') return `On-device acoustic features${confidence}`;
-  return `Source unavailable${confidence}`;
+  if (reason.includes('scheduled_profile_active')) return 'Ringer set by scheduled profile';
+  if (reason.includes('ringer_mode_silent')) return 'Phone is on silent';
+  if (reason.includes('ringer_mode_vibrate')) return 'Phone is on vibrate';
+  if (reason.includes('invalid_volume_range')) return 'No phone volume step fits these limits';
+  if (sample.source === 'microphone_acoustic_features' || sample.source === 'microphone') return 'Sustained microphone level';
+  return 'Source unavailable';
 }
 
 export default function VolumeScreen() {
   const { c, feature } = useTheme();
   const accent = feature('volume');
-  const { width } = useWindowDimensions();
+  const { width, height, fontScale } = useWindowDimensions();
   const samples = useAttune((s) => s.volume);
+  const enabled = useAttune((s) => s.features.volume.enabled);
+  const [now, setNow] = useState(Date.now);
   const micStatus = useAttune((s) => s.permissions.microphone);
   const needsWarningPermission = useAttune((s) => s.features.volume.missing.includes('postNotifications'));
   const [minVol, setMinVol] = useState(0.15);
   const [maxVol, setMaxVol] = useState(0.9);
   const [leaveHeadphones, setLeaveHeadphones] = useState(true);
+  const [panel, setPanel] = useState<FeaturePanel>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = () => setMenuOpen(false);
+  const openMicSettings = () => {
+    closeMenu();
+    openPermissionSettings(mic);
+  };
 
   useEffect(() => {
     const native = getAttuneNative();
@@ -70,119 +83,114 @@ export default function VolumeScreen() {
     return saved;
   };
 
-  const last = samples.length ? samples[samples.length - 1] : null;
+  useFocusEffect(useCallback(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [enabled]));
+
+  const latest = samples.at(-1);
+  const last = enabled && micStatus !== 'denied' && latest && now - latest.at <= 6500 ? latest : null;
+  const status = last ? 'Live noise estimate' : !enabled ? 'Live sensing off' :
+    micStatus === 'denied' ? 'Microphone access required' : 'Waiting for a live reading';
   const inner = Math.min(width, layout.maxContent + layout.gutter * 2) - layout.gutter * 2 - layout.cardPadding * 2 - control.hairline * 2;
 
   return (
     <Screen
       compact
+      fixed={panel === null && fontScale <= 1.2 && height >= space[10] * 10}
       title="Ambient Volume"
       back
       bottomInset={space[4]}
-      hero={
-        <FeatureHero feature="volume" onGrant={() => openPermissionSettings(needsWarningPermission ? warnings : mic)}>
-          <View style={{ marginTop: space[4], gap: space[2] }} accessible accessibilityLabel={last ? `${last.db} decibels, ${ENV_LABEL[last.environment]}` : 'No noise reading yet'}>
-            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
-              <Text
-                variant="statLarge"
-                tabular
-                color={last ? accent.text : c.textTertiary}
-              >
-                {last ? Math.round(last.db) : '--'}
-              </Text>
-              <Text variant="bodyMedium" tone="tertiary">
-                dB
-              </Text>
-            </View>
-            <Text variant="bodyMedium" tone="secondary">
-              {last ? `${ENV_LABEL[last.environment]} · ringer ${percent(last.ringVolume)}` : 'No noise reading yet'}
-            </Text>
-            <Text variant="caption" tone="tertiary" style={{ marginTop: space[1] }}>
-              {last ? ambientStatus(last) : 'One-second samples. Raw audio is never saved.'}
-            </Text>
-          </View>
-        </FeatureHero>
-      }
+      action={<FeatureMenuButton label="Ambient Volume options" open={menuOpen} onPress={() => setMenuOpen(true)} />}
+      hero={<FeatureHero feature="volume" onGrant={needsWarningPermission ? () => openPermissionSettings(warnings) : openMicSettings} />}
     >
-      {micStatus === 'denied' && (
-        <Reveal index={1}>
-          <Card tint={accent.soft}>
-            <View style={{ flexDirection: 'row', gap: space[3], alignItems: 'flex-start' }}>
-              <MicOff size={control.icon} color={accent.text} strokeWidth={control.stroke} />
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <Text variant="bodyMedium">Microphone access is off</Text>
-                <Text variant="callout" tone="secondary">
-                  Scheduled profiles still work. Enable the microphone for live noise readings.
-                </Text>
-              </View>
+      <Card style={{ gap: space[2] }}>
+        <Text variant="caption" tone="secondary">{status}</Text>
+        {last && (
+          <>
+            <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space[2] }}>
+              <Text variant="title2" tabular color={accent.text}>{last.db < DB_LO ? '<30' : Math.round(last.db)}</Text>
+              <Text variant="bodyMedium" tone="secondary">dB est.</Text>
             </View>
-          </Card>
-        </Reveal>
+            <Text variant="bodyMedium">{last.reason?.includes('speech_') && last.db >= 50 ? 'Steady sound' : ENV_LABEL[last.environment]} · Ringer {percent(last.ringVolume)}</Text>
+            <Text variant="caption" tone="secondary">{ambientStatus(last)}</Text>
+          </>
+        )}
+        {micStatus === 'denied' && <Text variant="caption" tone="secondary">Scheduled profiles still work.</Text>}
+      </Card>
+
+      {panel === null && (
+        <Card style={{ gap: space[2] }}>
+          <Stepper label="Minimum ringer" value={minVol} lo={0.05} hi={maxVol - 0.05}
+            onChange={(next) => { setMinVol(next); void saveConfig(next, maxVol, leaveHeadphones); }} color={accent.text} />
+          <Stepper label="Maximum ringer" value={maxVol} lo={minVol + 0.05} hi={1}
+            onChange={(next) => { setMaxVol(next); void saveConfig(minVol, next, leaveHeadphones); }} color={accent.text} />
+        </Card>
       )}
 
-      <SectionHeader title="Noise and ringer" />
-      <Reveal index={2}>
-        <Card>
-          {samples.length > 1 ? (
-            <View accessible accessibilityLabel="Noise level over time with the ringer volume line">
-              <View style={{ width: inner, height: 120 }}>
-                <Sparkline data={samples.map((s) => s.db)} width={inner} height={120} color={c.chart.primary} min={DB_LO} max={DB_HI} />
-                <View style={{ position: 'absolute' }}>
-                  <Sparkline data={samples.map((s) => s.ringVolume)} width={inner} height={120} color={c.chart.secondary} min={0} max={1} fill={false} strokeWidth={control.chart.secondaryStroke} />
+      <FeaturePanelButtons panel={panel} onSelect={setPanel} />
+
+      {panel === 'history' && (<>
+        <SectionHeader title="Noise and ringer" />
+        <Reveal index={2}>
+          <Card>
+            {samples.length > 1 ? (
+              <View accessible accessibilityLabel="Noise level over time with the ringer volume line">
+                <View style={{ width: inner, height: 120 }}>
+                  <Sparkline data={samples.map((s) => s.db)} width={inner} height={120} color={c.chart.primary} min={DB_LO} max={DB_HI} />
+                  <View style={{ position: 'absolute' }}>
+                    <Sparkline data={samples.map((s) => s.ringVolume)} width={inner} height={120} color={c.chart.secondary} min={0} max={1} fill={false} strokeWidth={control.chart.secondaryStroke} />
+                  </View>
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4], marginTop: space[3] }}>
+                  <Key color={c.chart.primary} label="Room noise" />
+                  <Key color={c.chart.secondary} label="Ringer level" />
                 </View>
               </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space[4], marginTop: space[3] }}>
-                <Key color={c.chart.primary} label="Room noise" />
-                <Key color={c.chart.secondary} label="Ringer level" />
-              </View>
-            </View>
-          ) : (
-            <EmptyState
-              icon={<Mic size={control.iconLarge} color={accent.text} strokeWidth={control.stroke} />}
-              title="No readings yet"
+            ) : (
+              <EmptyState
+                icon={<Mic size={control.iconLarge} color={accent.text} strokeWidth={control.stroke} />}
+                title="No readings yet"
+              />
+            )}
+          </Card>
+        </Reveal>
+      </>)}
+
+      {panel === 'settings' && (<>
+        <SectionHeader title="Noise to volume" />
+        <Reveal index={3}>
+          <Card>
+            <CurveView width={inner} min={minVol} max={maxVol} now={last?.db ?? null} color={c.chart.primary} />
+          </Card>
+        </Reveal>
+
+        <Reveal index={5}>
+          <Card>
+            <Row
+              last
+              icon={<Headphones size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
+              title="Keep headphone volume unchanged"
+              trailing={<Switch value={leaveHeadphones} onChange={(next) => { setLeaveHeadphones(next); void saveConfig(minVol, maxVol, next); }} color={accent.base} accessibilityLabel="Leave volume alone with headphones" />}
             />
-          )}
-        </Card>
-      </Reveal>
+          </Card>
+        </Reveal>
 
-      <SectionHeader title="Noise to volume" />
-      <Reveal index={3}>
-        <Card>
-          <CurveView width={inner} min={minVol} max={maxVol} now={last?.db ?? null} color={c.chart.primary} />
+        <Reveal index={6}>
+          <AmbientProfiles />
+        </Reveal>
+      </>)}
 
-        </Card>
-      </Reveal>
-
-      <Reveal index={4}>
-        <Card>
-          <Stepper label="Minimum ringer" value={minVol} lo={0.05} hi={maxVol - 0.05} onChange={(next) => { setMinVol(next); void saveConfig(next, maxVol, leaveHeadphones); }} color={accent.text} />
-          <View style={{ height: control.hairline, backgroundColor: c.border, marginVertical: space[6] }} />
-          <Stepper label="Maximum ringer" value={maxVol} lo={minVol + 0.05} hi={1} onChange={(next) => { setMaxVol(next); void saveConfig(minVol, next, leaveHeadphones); }} color={accent.text} />
-        </Card>
-      </Reveal>
-
-      <Reveal index={5}>
-        <Card>
-          <Row
-            last
-            icon={<Headphones size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />}
-            title="Keep headphone volume unchanged"
-            trailing={<Switch value={leaveHeadphones} onChange={(next) => { setLeaveHeadphones(next); void saveConfig(minVol, maxVol, next); }} color={accent.base} accessibilityLabel="Leave volume alone with headphones" />}
-          />
-        </Card>
-      </Reveal>
-
-      <Reveal index={6}>
-        <AmbientProfiles />
-      </Reveal>
-
-      <Reveal index={7}>
-        <PrivacyCard
-          senses="Room loudness, one second at a time, and a label like quiet or street."
-          stays="Audio lives in memory for one second. Only the background dB, label, confidence and decision reason stay on this phone."
-          never="Recordings, transcripts, voiceprints, speaker identity or anything anyone said."
-        />
-      </Reveal>
+      <FeatureMenu label="Ambient Volume options" open={menuOpen} onClose={closeMenu}>
+        <Row title="Microphone access" onPress={openMicSettings} />
+        <Row title="Ringer profiles" onPress={() => { closeMenu(); setPanel('settings'); }} />
+        <Row title="Privacy" last onPress={() => {
+          closeMenu();
+          Alert.alert('Ambient Volume privacy', 'Microphone audio is discarded after analysis. Only noise estimates and ringer decisions stay on this phone.');
+        }} />
+      </FeatureMenu>
+      {enabled && <AmbientRingerCountdown />}
     </Screen>
   );
 }
@@ -209,9 +217,9 @@ function Stepper({ label, value, lo, hi, onChange, color }: { label: string; val
   };
   const btn = { width: control.touchTarget, height: control.touchTarget, borderRadius: radius.pill, backgroundColor: c.surfaceRaised, borderWidth: control.hairline, borderColor: c.borderStrong, alignItems: 'center', justifyContent: 'center' } as const;
   return (
-    <View style={{ gap: space[4] }}>
-      <Text variant="bodyMedium">{label}</Text>
-      <View style={{ flexDirection: 'row', alignSelf: 'flex-end', alignItems: 'center', gap: space[4] }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space[2] }}>
+      <Text variant="callout">{label}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
         <PressableScale accessibilityLabel={`Decrease ${label}`} haptics={false} onPress={() => step(-0.05)} style={btn}>
           <Minus size={control.iconSmall} color={c.text} strokeWidth={control.stroke} />
         </PressableScale>

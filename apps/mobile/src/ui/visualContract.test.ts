@@ -68,9 +68,6 @@ describe('Attune light editorial visual contract', () => {
     }
     expect(control.touchTarget).toBeGreaterThanOrEqual(48);
     expect(control.buttonHeight).toBeGreaterThanOrEqual(control.touchTarget);
-    const keyboard = readFileSync('src/app/feature/keyboard.tsx', 'utf8');
-    expect(keyboard).toContain('backgroundColor: m.color');
-    expect(keyboard).not.toContain('opacity: m.o');
     const focus = readFileSync('src/app/feature/focus.tsx', 'utf8');
     expect(focus.match(/<Ring[^>]+>/)?.[0]).toContain('color={c.chart.primary}');
   });

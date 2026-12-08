@@ -6,7 +6,7 @@ import { Button, Card, Reveal, Row, Screen, SectionHeader, Text } from '@/ui';
 import { FeatureHero } from '@/components/FeatureHero';
 import { FeatureMenu, FeatureMenuButton } from '@/components/FeatureMenu';
 import { useAttune } from '@/state/store';
-import { attentionDisplayLabel } from '@/state/attentionContract';
+import { attentionDisplayLabel, motionDisplayLabel } from '@/state/attentionContract';
 import { minutes } from '@/lib/format';
 import { appDisplayName } from '@/lib/appDisplayName';
 import { openPermissionSettings, permissionList } from '@/state/permissionInfo';
@@ -29,6 +29,7 @@ export default function AttentionScreen() {
 
   const grant = () => openPermissionSettings(permissionList.find((p) => missing.includes(p.key)) ?? camera);
   const maxHour = day ? Math.max(1, ...day.hourly) : 1;
+  const motionLabel = motionDisplayLabel(live);
   const barW = (min: number, total: number) => (Math.max(0, Math.min(100, (min / Math.max(total, 1)) * 100)) + '%') as DimensionValue;
   return (
     <Screen compact fixed={panel === null} title="True Screen Time" back hero={<FeatureHero feature="attention" onGrant={grant} />} bottomInset={space[4]}
@@ -41,8 +42,9 @@ export default function AttentionScreen() {
           </View>
           <View style={{ gap: space[1] }}>
             <Text variant="caption" tone="secondary">Motion estimate</Text>
-            <Text variant="bodyMedium">{live?.motionEstimate?.label ?? 'Waiting for motion'}</Text>
-            {live?.phonePosition && live.phonePosition !== 'Position unavailable' && (
+            <Text variant="bodyMedium">{motionLabel}</Text>
+            {live?.phonePosition && live.phonePosition !== 'Position unavailable' &&
+              live.motionEstimate?.label === motionLabel && (
               <Text variant="caption" tone="secondary">{live.phonePosition}</Text>
             )}
           </View>

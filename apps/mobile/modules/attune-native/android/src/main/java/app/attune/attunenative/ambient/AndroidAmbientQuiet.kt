@@ -18,7 +18,6 @@ import app.attune.attunenative.focus.FocusTimetable
 import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.roundToInt
 
 internal class AndroidAmbientQuiet(
   private val context: Context,
@@ -86,10 +85,9 @@ internal class AndroidAmbientQuiet(
     if (hasActiveVolumeProfile() || volume.ringerMode() != AmbientRingerMode.NORMAL) return null
     val settings = settingsStore.read()
     if (settings.leaveHeadphonesAlone && volume.headphonesConnected()) return null
-    val min = volume.minRingVolume()
-    val range = (volume.maxRingVolume() - min).coerceAtLeast(0)
-    val quieter = (min + (range * settings.minVolumeFraction).roundToInt()).coerceAtLeast(1)
-    return quieter.takeIf { it < before }
+    val steps = resolveRingerSteps(volume.minRingVolume(), volume.maxRingVolume(), settings.minVolumeFraction, settings.maxVolumeFraction)
+    val quieter = steps.first.coerceAtLeast(1)
+    return quieter.takeIf { it in steps && it < before }
   }
 }
 
